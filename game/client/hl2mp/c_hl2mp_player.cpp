@@ -797,10 +797,17 @@ void C_HL2MPRagdoll::Interp_Copy( C_BaseAnimatingOverlay *pSourceEntity )
 	{
 		VarMapEntry_t *pDestEntry = &pDest->m_Entries[i];
 		const char *pszName = pDestEntry->watcher->GetDebugName();
+		if ( !pszName )
+			continue;	// Unnamed vars can't be matched
+
 		for ( int j=0; j < pSrc->m_Entries.Count(); j++ )
 		{
 			VarMapEntry_t *pSrcEntry = &pSrc->m_Entries[j];
-			if ( !Q_strcmp( pSrcEntry->watcher->GetDebugName(), pszName ) )
+			const char *pszSrcName = pSrcEntry->watcher->GetDebugName();
+			if ( !pszSrcName )
+				continue;
+
+			if ( !Q_strcmp( pszSrcName, pszName ) )
 			{
 				pDestEntry->watcher->Copy( pSrcEntry->watcher );
 				break;

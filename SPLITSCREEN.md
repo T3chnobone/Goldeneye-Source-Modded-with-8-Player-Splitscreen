@@ -691,3 +691,11 @@ friend can join with `connect <address>`; it changes every time a map loads.
   (`ges_ss_matchend_hold`). `ges_ss_matchend_delay` sets the wait, `ges_ss_matchend_prompt 0` turns it
   off, `ges_ss_debug_matchend` shows it straight away.
 - **ge_transition no longer strands you** in its small black room: it moves on 1 second after loading.
+
+## Changes (13 December): crash when a guest's ragdoll was made
+
+- **Fixed: the game crashed when a split screen guest's ragdoll was made**, since smooth crouch was
+  added. A ragdoll copies the player's interpolated variables by name
+  (`C_HL2MPRagdoll::Interp_Copy`), and the guest view height smooth crouch interpolates
+  (`C_GEMPPlayer::m_iv_flSplitViewZ`) had no name, so it compared against a null pointer. It has a
+  name now, and `Interp_Copy` skips any variable without one.

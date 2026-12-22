@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds everything a release needs. Put the built DLLs in payload/bin first:
 #   client.dll server.dll SDL2.dll shadereditor.dll game_shader_generic_procshader.dll
+# (GoldenEyeSource.exe is built from launcher/ges_launcher.cpp, or put a prebuilt one in payload/)
 # Usage: ./build_installer.sh 0.2.0 ["GoldenEye: Source - Split Screen Mod"]
 # Output (attach all of them to the GitHub release):
 #   GES-SplitScreenMod.zip         the mod files; the web setup downloads this from the latest release
@@ -15,6 +16,14 @@ for f in client.dll server.dll SDL2.dll shadereditor.dll game_shader_generic_pro
 done
 cp -r ../splitscreen_resources/materials ../splitscreen_resources/resource payload/
 cp ../splitscreen_resources/gameinfo.txt ../splitscreen_resources/steam.inf payload/
+# GoldenEyeSource.exe: starts the game without the Steam library (installer/launcher).
+# Use a prebuilt one in payload/ if present, otherwise build it with MinGW.
+if [ ! -f payload/GoldenEyeSource.exe ]; then
+  CXX=""
+  for c in i686-w64-mingw32-g++ x86_64-w64-mingw32-g++ g++; do command -v $c >/dev/null 2>&1 && { CXX=$c; break; }; done
+  [ -n "$CXX" ] || { echo "missing payload/GoldenEyeSource.exe and no MinGW g++ to build it (see launcher/README.md)"; exit 1; }
+  $CXX -O2 -s -municode -mwindows -static launcher/ges_launcher.cpp -o payload/GoldenEyeSource.exe -lshlwapi
+fi
 printf '%s\r\n' "$VERSION" > payload/splitscreen_version.txt
 mkdir -p payload_docs
 cp ../INSTALL_SPLITSCREEN.md payload_docs/

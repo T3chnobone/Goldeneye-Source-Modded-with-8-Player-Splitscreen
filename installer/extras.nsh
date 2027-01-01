@@ -17,19 +17,29 @@ Section "Desktop and Start menu shortcuts" SecShortcut
     StrCpy $UseVulkan " -vulkan"
   novulkan:
   SetShellVarContext current
+  ; GoldenEyeSource.exe (installed with the mod) starts the game directly, without the
+  ; Steam library; fall back to Steam's -applaunch if it isn't there.
+  ${If} ${FileExists} "$INSTDIR\GoldenEyeSource.exe"
+    StrCpy $2 "$INSTDIR\GoldenEyeSource.exe"
+    StrCpy $3 "$UseVulkan"
+    StrCpy $3 $3 "" 1   ; drop the leading space
+  ${Else}
+    StrCpy $2 "$0"
+    StrCpy $3 '-applaunch 243750 -game "$INSTDIR"$UseVulkan'
+  ${EndIf}
   ${If} ${FileExists} "$INSTDIR\resource\game.ico"
     StrCpy $1 "$INSTDIR\resource\game.ico"
   ${Else}
-    StrCpy $1 "$0"
+    StrCpy $1 "$2"
   ${EndIf}
-  CreateShortCut "$DESKTOP\${GAME_TITLE_FILE}.lnk" "$0" '-applaunch 243750 -game "$INSTDIR"$UseVulkan' "$1" 0
+  CreateShortCut "$DESKTOP\${GAME_TITLE_FILE}.lnk" "$2" "$3" "$1" 0
   CreateDirectory "$SMPROGRAMS\${GAME_TITLE_FILE}"
-  CreateShortCut "$SMPROGRAMS\${GAME_TITLE_FILE}\${GAME_TITLE_FILE}.lnk" "$0" '-applaunch 243750 -game "$INSTDIR"$UseVulkan' "$1" 0
+  CreateShortCut "$SMPROGRAMS\${GAME_TITLE_FILE}\${GAME_TITLE_FILE}.lnk" "$2" "$3" "$1" 0
   CreateShortCut "$SMPROGRAMS\${GAME_TITLE_FILE}\Uninstall Split Screen Mod.lnk" "$INSTDIR\${BACKUP_DIR}\Uninstall Split Screen Mod.exe"
 SectionEnd
 
 LangString DESC_SecCore ${LANG_ENGLISH} "The split screen game files. Replaced files are backed up first."
-LangString DESC_SecShortcut ${LANG_ENGLISH} "Shortcuts that start the game through Steam. Setup asks whether you'd like the original renderer (default) or Vulkan."
+LangString DESC_SecShortcut ${LANG_ENGLISH} "Shortcuts that start the game directly with GoldenEyeSource.exe (Steam must be installed and signed in), without opening the Steam library. Setup asks whether you'd like the original renderer (default) or Vulkan."
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} $(DESC_SecCore)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecShortcut} $(DESC_SecShortcut)

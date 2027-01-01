@@ -17,12 +17,17 @@ SetCompressor /SOLID lzma
 !define PRODUCT "GoldenEye: Source - Split Screen Mod"
 !define GAME_TITLE_FILE "GoldenEye Source - Split Screen Mod"
 !ifndef REPO_URL_PATH
-  !define REPO_URL_PATH "T3chnobone/ges-code-8PlayerSplitscreen"
+  !define REPO_URL_PATH "T3chnobone/Goldeneye-Source-Modded-with-8-Player-Splitscreen"
 !endif
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\GESSplitScreenMod"
 !define BACKUP_DIR "splitscreen_backup"
 
 !define MOD_ZIP_NAME "GES-SplitScreenMod.zip"
+; The web setup asks the GitHub API for this repository's latest release (a test build
+; pointed at a local server sets -DFETCH_REPO= to skip it).
+!ifndef FETCH_REPO
+  !define FETCH_REPO "${REPO_URL_PATH}"
+!endif
 !ifndef MOD_ZIP_URL   ; a test build can point this at a local server
   !define MOD_ZIP_URL "https://github.com/${REPO_URL_PATH}/releases/latest/download/${MOD_ZIP_NAME}"
 !endif
@@ -251,11 +256,11 @@ Function WebInstall
   File "/oname=$PLUGINSDIR\ges_fetch.ps1" "ges_fetch.ps1"
   retry:
   DetailPrint "Getting the newest Split Screen Mod files from GitHub..."
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\ges_fetch.ps1" -Url "${MOD_ZIP_URL}" -Local "$EXEDIR\${MOD_ZIP_NAME}" -Out "$PLUGINSDIR\mod"'
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\ges_fetch.ps1" -Repo "${FETCH_REPO}" -Url "${MOD_ZIP_URL}" -Local "$EXEDIR\${MOD_ZIP_NAME}" -Out "$PLUGINSDIR\mod"'
   Pop $0
   ${If} $0 != 0
     SetErrorLevel $0   ; a silent run exits with the reason: 2 download failed, 3 checksum mismatch, 4 not the mod zip
-    MessageBox MB_ABORTRETRYIGNORE|MB_ICONEXCLAMATION "Setup couldn't get the Split Screen Mod files (error $0). Check your internet connection and click Retry.$\r$\n$\r$\nTo install without internet, download ${MOD_ZIP_NAME} from the Releases page and put it next to this setup. Click Ignore to open the Releases page." /SD IDABORT IDRETRY retry IDIGNORE openpage
+    MessageBox MB_ABORTRETRYIGNORE|MB_ICONEXCLAMATION "Setup couldn't get the Split Screen Mod files from the latest release on GitHub (error $0). Check your internet connection and click Retry.$\r$\n$\r$\nTo install without internet, download ${MOD_ZIP_NAME} from the Releases page and put it next to this setup. Click Ignore to open the Releases page." /SD IDABORT IDRETRY retry IDIGNORE openpage
     Abort "Couldn't get the mod files."
     openpage:
     ExecShell "open" "https://github.com/${REPO_URL_PATH}/releases/latest"

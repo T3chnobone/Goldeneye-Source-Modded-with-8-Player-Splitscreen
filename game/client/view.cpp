@@ -830,6 +830,63 @@ void CViewRender::SetUpViews()
 
 
 
+#ifdef GE_DLL
+extern bool GEHL2DM_MapPictureWanted( Vector &origin, QAngle &angles, char *map, int len );
+extern void GEHL2DM_SaveMapPicture( const char *map, bool bWide, const unsigned char *rgb, int w, int h );
+
+void CViewRender::RenderHL2DMMapPicture()
+{
+	Vector origin;
+	QAngle angles;
+	char map[MAX_PATH];
+	if ( !GEHL2DM_MapPictureWanted( origin, angles, map, sizeof( map ) ) )
+		return;
+
+	CMatRenderContextPtr pRenderContext( materials );
+	int sw, sh;
+	pRenderContext->GetRenderTargetDimensions( sw, sh );
+
+	// The preview like GoldenEye's loading screens (2:1), the thumbnail like its
+	// thumbnails (a 4:3 picture on top of a black square)
+	for ( int pass = 0; pass < 2; pass++ )
+	{
+		const bool bWide = ( pass == 0 );
+		const int width = Min( bWide ? 512 : 128, sw ), height = Min( bWide ? 256 : 96, sh );
+
+		pRenderContext->MatrixMode( MATERIAL_PROJECTION );
+		pRenderContext->PushMatrix();
+		pRenderContext->MatrixMode( MATERIAL_VIEW );
+		pRenderContext->PushMatrix();
+		g_bRenderingScreenshot = true;
+		pRenderContext->PushRenderTargetAndViewport( NULL, 0, 0, width, height );
+
+		CViewSetup viewSetup = GetView( STEREO_EYE_MONO );
+		viewSetup.x = viewSetup.m_nUnscaledX = 0;
+		viewSetup.y = viewSetup.m_nUnscaledY = 0;
+		viewSetup.width = viewSetup.m_nUnscaledWidth = width;
+		viewSetup.height = viewSetup.m_nUnscaledHeight = height;
+		viewSetup.origin = origin;
+		viewSetup.angles = angles;
+		viewSetup.m_flAspectRatio = (float)width / (float)height;
+		viewSetup.fov = ScaleFOVByWidthRatio( 75.0f, viewSetup.m_flAspectRatio / ( 4.0f / 3.0f ) );
+		viewSetup.m_bRenderToSubrectOfLargerScreen = true;
+		RenderView( viewSetup, VIEW_CLEAR_DEPTH | VIEW_CLEAR_COLOR, 0 );
+
+		unsigned char *pImage = (unsigned char *)malloc( width * height * 3 );
+		pRenderContext->ReadPixels( 0, 0, width, height, pImage, IMAGE_FORMAT_RGB888 );
+		GEHL2DM_SaveMapPicture( map, bWide, pImage, width, height );
+		free( pImage );
+
+		pRenderContext->PopRenderTargetAndViewport();
+		g_bRenderingScreenshot = false;
+		pRenderContext->MatrixMode( MATERIAL_PROJECTION );
+		pRenderContext->PopMatrix();
+		pRenderContext->MatrixMode( MATERIAL_VIEW );
+		pRenderContext->PopMatrix();
+	}
+}
+#endif
+
 void CViewRender::WriteSaveGameScreenshotOfSize( const char *pFilename, int width, int height, bool bCreatePowerOf2Padded/*=false*/,
 												 bool bWriteVTF/*=false*/ )
 {
@@ -1087,6 +1144,12 @@ void CViewRender::Render( vrect_t *rect )
     // Set for console commands, etc.
     render->SetMainView ( m_View.origin, m_View.angles );
 
+#ifdef GE_DLL
+	// An imported Half-Life 2 map without a picture for the map picker: take one
+	// now, before the frame's own views are drawn over it (ge_hl2dm_mappictures.cpp)
+	RenderHL2DMMapPicture();
+#endif
+
     for( StereoEye_t eEye = GetFirstEye(); eEye <= GetLastEye(); eEye = (StereoEye_t)(eEye+1) )
 	{
 		CViewSetup &view = GetView( eEye );
@@ -1335,6 +1398,8 @@ void CViewRender::Render( vrect_t *rect )
 
 
 #ifdef GE_DLL
+float GE_GetViewModelBaseFOV( C_BasePlayer *pPlayer );
+
 //-----------------------------------------------------------------------------
 // Purpose: Split screen: one player's view (camera, viewport, fields of view)
 //-----------------------------------------------------------------------------
@@ -1363,11 +1428,15 @@ bool CViewRender::GetSplitScreenView( int slot, const CViewSetup &baseView, floa
 
 		out.origin = origin;
 		out.angles = angles;
-		vmfov = g_pClientMode->GetViewModelFOV() - ( default_fov.GetFloat() - fov );
 
 		C_BasePlayer *pGuest = pSS->GetSlotPlayer( slot );
 		bDrawViewModel = pGuest && !pGuest->IsObserver();
 	}
+
+	// The gun's field of view follows this player's own zoom (each view's, not
+	// player 1's: the shared viewmodel_fov convar isn't changed in split screen)
+	C_BasePlayer *pSlotPlayer = ( slot == 0 ) ? C_BasePlayer::GetLocalPlayer() : pSS->GetSlotPlayer( slot );
+	vmfov = GE_GetViewModelBaseFOV( pSlotPlayer ) - ( default_fov.GetFloat() - fov );
 
 	const float aspect = (float) vp.w / (float) vp.h;
 	// Wide views (2 players: top / bottom halves) keep a 16:9 field of view and

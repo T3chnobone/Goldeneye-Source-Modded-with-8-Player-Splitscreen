@@ -35,14 +35,21 @@ public:
 	virtual void	VPhysicsCollision( int index, gamevcollisionevent_t *pEvent );
 
 	virtual bool		IsInAir( void ) { return true; };
-	virtual GEWeaponID	GetWeaponID( void ) { return WEAPON_GRENADE; };
-	virtual const char* GetPrintName( void ) { return "#GE_Grenade"; };
+	CGEGrenade( void )	{ m_iWeaponID = WEAPON_GRENADE; }
+
+	// GoldenEye's grenade or Half-Life 2's (its own model). Set it before it is spawned.
+	void				SetWeaponID( GEWeaponID id ) { m_iWeaponID = id; }
+	virtual GEWeaponID	GetWeaponID( void ) { return m_iWeaponID; };
+	virtual const char* GetPrintName( void ) { return GetWeaponPrintName( m_iWeaponID ); };
 	virtual int			GetCustomData(void) { return m_bDroppedOnDeath * 2 + !m_bHitSomething; };
 
 	// Functions
 	virtual void	DelayThink();
 	bool m_bDroppedOnDeath;
 	bool m_bHitSomething;
+
+private:
+	GEWeaponID m_iWeaponID;
 };
 
 #endif

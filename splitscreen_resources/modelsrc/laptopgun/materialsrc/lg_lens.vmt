@@ -1,0 +1,5 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/weapons/laptopgun/lg_lens"
+	"$selfillum" "1"
+}

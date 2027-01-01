@@ -326,6 +326,10 @@ protected:
 	// generates a low-res screenshot for save games
 	virtual void	WriteSaveGameScreenshotOfSize( const char *pFilename, int width, int height, bool bCreatePowerOf2Padded = false, bool bWriteVTF = false );
 	void			WriteSaveGameScreenshot( const char *filename );
+#ifdef GE_DLL
+	// A picture of an imported Half-Life 2 map for the map picker (ge_hl2dm_mappictures.cpp)
+	void			RenderHL2DMMapPicture();
+#endif
 
 	virtual IReplayScreenshotSystem *GetReplayScreenshotSystem() { return this; }
 

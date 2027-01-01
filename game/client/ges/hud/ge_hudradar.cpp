@@ -73,6 +73,8 @@ public:
 	virtual void FireGameEvent( IGameEvent *event );
 
 	void ClearAllContacts();
+	// Every view's contacts, and have every view update right away
+	void ClearAllViews();
 
 	// Static colors!
 	static Color	s_ColorDM;
@@ -258,7 +260,7 @@ void CGERadar::VidInit( void )
 
 void CGERadar::Reset( void )
 {
-	ClearAllContacts();
+	ClearAllViews();
 	// Think NOW!
 	ThinkAdvance(0);
 
@@ -293,10 +295,7 @@ void CGERadar::FireGameEvent( IGameEvent *event )
 	if ( !Q_strcmp( event->GetName(), "round_start" ) )
 	{
 		// Purge all our contacts at the start of a round (every view's)
-		const int view = m_iView;
-		for ( m_iView = 0; m_iView < GERADAR_VIEWS; m_iView++ )
-			ClearAllContacts();
-		m_iView = view;
+		ClearAllViews();
 	}
 	else if ( !Q_strcmp( event->GetName(), "player_team" ) )
 	{
@@ -919,6 +918,17 @@ void CGERadar::ClearAllContacts( void )
 	m_iNumContacts = 0;
 }
 
+void CGERadar::ClearAllViews( void )
+{
+	const int view = m_iView;
+	for ( m_iView = 0; m_iView < GERADAR_VIEWS; m_iView++ )
+	{
+		ClearAllContacts();
+		m_flViewNextThink[m_iView] = 0;
+	}
+	m_iView = view;
+}
+
 void CGERadar::ResetContact( int pos )
 {
 	if ( pos < 0 || pos >= MAX_NET_RADAR_ENTS )
@@ -979,7 +989,8 @@ void CGERadar::PaintSplitView( int slot, C_BasePlayer *pViewer, int x, int y, in
 		m_Background = pTeamBg;
 
 	// Their contacts, kept up to date as often as the normal radar's
-	if ( m_flViewNextThink[m_iView] <= gpGlobals->curtime )
+	// (a next update far ahead is left over from the last map, whose clock ran higher)
+	if ( m_flViewNextThink[m_iView] <= gpGlobals->curtime || m_flViewNextThink[m_iView] > gpGlobals->curtime + 1.0f )
 	{
 		UpdateContacts();
 		m_flViewNextThink[m_iView] = gpGlobals->curtime + 0.025f;
@@ -1014,10 +1025,14 @@ void GESS_PaintRadar( int slot, C_BasePlayer *pViewer, int vx, int vy, int vw, i
 	if ( !pViewer->IsAlive() && !pViewer->IsObserver() )
 		return;	// hidden while dead, like the normal radar
 
-	// 80 x 80 units of a 640 x 480 screen, at cl_ge_radarpos's place
+	// 80 x 80 units of a 640 x 480 screen, at cl_ge_radarpos's place. The scale
+	// comes from the narrower side, so places are measured from the view's own
+	// edges: the bottom one is 22 units up from its bottom (378 of 480 measured
+	// from the top put it in the middle of views taller than 4:3, like the
+	// quarters of 5 to 8 players)
 	const float s = MIN( vh / 480.0f, vw / 640.0f );
 	const int size = (int)( 80 * s );
-	int x = vx + vw / 2 - size / 2, y = vy + (int)( 378 * s );
+	int x = vx + vw / 2 - size / 2, y = vy + vh - size - (int)( ( 480 - 378 - 80 ) * s );
 	switch ( clamp( cl_ge_radarpos.GetInt(), 0, (int) ARRAYSIZE( GERadarPos ) - 1 ) )
 	{
 	case 1: x = vx; y = vy + vh / 2 - size / 2; break;

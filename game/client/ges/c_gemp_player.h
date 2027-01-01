@@ -57,8 +57,9 @@ public:
 
 	virtual int  GetSteamHash()					{ return m_iSteamIDHash; }
 
-	virtual int	  GetUsedWeaponSkin(int weapid)	{ return m_iWeaponSkinInUse[weapid]; }
-	virtual void  SetUsedWeaponSkin(int weapid, int value)	{ m_iWeaponSkinInUse[weapid] = value; }
+	// Only weapons below WEAPON_RANDOM have skins (the Laptop Gun cheat's weapon is above it)
+	virtual int	  GetUsedWeaponSkin(int weapid)	{ return ( weapid >= 0 && weapid < WEAPON_RANDOM ) ? m_iWeaponSkinInUse[weapid] : 0; }
+	virtual void  SetUsedWeaponSkin(int weapid, int value)	{ if ( weapid >= 0 && weapid < WEAPON_RANDOM ) m_iWeaponSkinInUse[weapid] = value; }
 
 	// Observer calcs overrides for bots
 	virtual Vector GetChaseCamViewOffset( CBaseEntity *target );
@@ -75,6 +76,7 @@ public:
 	// there is only one listener and the guest may be far away from it
 	virtual bool GetSoundSpatialization( SpatializationInfo_t& info );
 	int  GetSplitAmmo() const				{ return m_iSplitAmmo; }
+	float GetSplitViewZ() const				{ return m_flSplitViewZ; }	// 0 = not sent (yet)
 
 	// Match kills and deaths for the kills / K:D win conditions
 	int  GetMatchKills() const				{ return m_iMatchKills; }
@@ -99,6 +101,8 @@ private:
 	QAngle m_angSplitReset;
 	int m_iSplitClip;
 	int m_iSplitAmmo;
+	float m_flSplitViewZ;
+	CInterpolatedVar< float > m_iv_flSplitViewZ;
 	int m_iMatchKills;
 	int m_iNetMatchDeaths;
 	int m_iMatchSuicides;

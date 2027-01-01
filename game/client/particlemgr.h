@@ -458,6 +458,12 @@ public:
 	// detect origin/bbox changes and update leaf system if necessary
 	void			DetectChanges();
 
+#ifdef GE_DLL
+	// Split screen: the entity this effect belongs to (a gun's muzzle flash), which
+	// decides whose views show it. See GESS_ShouldHideParticlesForCurrentView.
+	void			SetOwnerEntity( ClientEntityHandle_t hEntity )	{ m_hOwnerEntity = hEntity; }
+#endif
+
 private:
 	// Change flags..
 	void			SetFlag( int flag, int bOn )	{ if( bOn ) m_Flags |= flag; else m_Flags &= ~flag; }
@@ -594,6 +600,10 @@ private:
 
 	// auto updates the bbox after N frames
 	unsigned short					m_UpdateBBoxCounter;
+
+#ifdef GE_DLL
+	ClientEntityHandle_t			m_hOwnerEntity;
+#endif
 };
 
 

@@ -38,13 +38,16 @@ public:
 		memset( m_bOwned, 0, sizeof( m_bOwned ) );
 		memset( m_flRepeat, 0, sizeof( m_flRepeat ) );
 		memset( m_flHeldSince, 0, sizeof( m_flHeldSince ) );
+		memset( m_bPrevFaceA, 0, sizeof( m_bPrevFaceA ) );
 		m_Pressed = 0;
+		m_bFaceA = false;
 		m_bFirst = true;
 	}
 
 	void Update()
 	{
 		unsigned int held = 0, pressed = 0;
+		bool bFaceA = false;
 		const int hostPad = GESplitScreenClient()->GetSlotPad( 0 );
 		for ( int i = 0; i < GESSGamepads()->GetMaxPads(); i++ )
 		{
@@ -58,21 +61,30 @@ public:
 			const bool bOwned = i == hostPad && GESplitScreenClient()->GetPadSlot( i ) == 0;
 			const bool bWasOwned = m_bOwned[i];
 			m_bOwned[i] = bOwned;
+			// The real bottom face button (A / Cross), apart from the menu bits below:
+			// it opens drop-down lists
+			const bool bA = pad.connected && pad.IsDown( GESS_PAD_A );
+			const bool bAEdge = bOwned && bWasOwned && bA && !m_bPrevFaceA[i];
+			if ( bAEdge )
+				bFaceA = true;
+			m_bPrevFaceA[i] = bA;
 			if ( !bOwned || !bWasOwned )
 			{
 				m_Prev[i] = b;
 				continue;
 			}
 
-			// Controllers other than player 1's can use the left stick as a d-pad
-			// (player 1's sticks move the mouse cursor)
-			if ( i != hostPad && pad.connected )
-			{
-				if ( pad.ly > 0.6f )	b |= GESS_PADBIT( GESS_PAD_DPAD_UP );
-				if ( pad.ly < -0.6f )	b |= GESS_PADBIT( GESS_PAD_DPAD_DOWN );
-				if ( pad.lx < -0.6f )	b |= GESS_PADBIT( GESS_PAD_DPAD_LEFT );
-				if ( pad.lx > 0.6f )	b |= GESS_PADBIT( GESS_PAD_DPAD_RIGHT );
-			}
+			// Menus move with the right stick or the d-pad's up / down, and choose with
+			// the right trigger (the "A" and d-pad bits below are the right trigger and
+			// the right stick, plus the real d-pad up / down). The d-pad's left / right
+			// stay free for player 1's profile (ge_splitscreen_client.cpp).
+			b = GESS_MenuPadBits( pad ) |
+				( pad.buttons & ( GESS_PADBIT( GESS_PAD_DPAD_UP ) | GESS_PADBIT( GESS_PAD_DPAD_DOWN ) ) );
+			// The real A chooses too, like the right trigger, once player 1 has accepted
+			// their profile with it (the press that accepts does nothing else)
+			if ( bAEdge && GESplitScreenClient()->IsSlotProfileAccepted( 0 ) &&
+				gpGlobals->framecount - GESplitScreenClient()->GetHostAcceptFrame() > 2 )
+				b |= GESS_PADBIT( GESS_PAD_A );
 
 			pressed |= b & ~m_Prev[i];
 			held |= b;
@@ -84,7 +96,9 @@ public:
 		{
 			m_bFirst = false;
 			pressed = 0;
+			bFaceA = false;
 		}
+		m_bFaceA = bFaceA;
 
 		// Held directions repeat, getting faster the longer they're held
 		const float now = gpGlobals->realtime;
@@ -108,7 +122,8 @@ public:
 
 	bool Pressed( GESSPadButton_t b ) const	{ return ( m_Pressed & GESS_PADBIT( b ) ) != 0; }
 	bool Dir( int d ) const					{ return ( m_Pressed & GESS_MENU_DIR_BITS[d] ) != 0; }
-	bool Any() const						{ return m_Pressed != 0; }
+	bool Any() const						{ return m_Pressed != 0 || m_bFaceA; }
+	bool PressedFaceA() const				{ return m_bFaceA; }	// The real A / Cross (not RT)
 
 private:
 	unsigned int m_Prev[GES_SS_MAX_PADS];
@@ -117,6 +132,8 @@ private:
 	float m_flRepeat[4];
 	float m_flHeldSince[4];
 	bool m_bFirst;
+	bool m_bPrevFaceA[GES_SS_MAX_PADS];
+	bool m_bFaceA;
 };
 
 #endif // GE_SPLITSCREEN_PADREADER_H

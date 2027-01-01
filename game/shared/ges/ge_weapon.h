@@ -15,6 +15,7 @@
 #endif
 
 #include "ge_shareddefs.h"
+#include "ge_hl2weapons.h"
 #include "ge_weapon_parse.h"
 #include "weapon_hl2mpbasehlmpcombatweapon.h"
 
@@ -58,6 +59,9 @@ public:
 	virtual void	Precache();
 
 	virtual GEWeaponID GetWeaponID() const { return WEAPON_NONE; }
+
+	// Half-Life 2 weapons: false when Precache should do nothing (not imported here)
+	bool			HL2CanPrecache();
 
 	// For Python and NPC's
 	virtual bool	IsExplosiveWeapon() { return false; }

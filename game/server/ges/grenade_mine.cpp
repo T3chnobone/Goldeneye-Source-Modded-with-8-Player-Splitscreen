@@ -145,6 +145,10 @@ void CGEMine::SetMineType( GEWeaponID type )
 	} else if ( type == WEAPON_PROXIMITYMINE ) {
 		SetModel("models/weapons/mines/w_proximitymine.mdl");
 		SetClassname( "npc_mine_proximity" );
+	} else if ( type == WEAPON_HL2_SLAM ) {
+		// Half-Life 2's SLAM: a remote mine (the same detonator code finds it)
+		SetModel("models/weapons/w_slam.mdl");
+		SetClassname( "npc_mine_remote" );
 	} else {
 		Warning( "Mine set to invalid weapon ID!\n");
 	}
@@ -319,6 +323,8 @@ const char* CGEMine::GetPrintName( void )
 		return "#GE_RemoteMine";
 	else if ( GetWeaponID() == WEAPON_TIMEDMINE )
 		return "#GE_TimedMine";
+	else if ( GetWeaponID() == WEAPON_HL2_SLAM )
+		return GetWeaponPrintName( WEAPON_HL2_SLAM );
 	else
 		return "Mine";
 }
@@ -405,7 +411,8 @@ bool CGEMine::AlignToSurf( CBaseEntity *pSurface )
 
 			angles.x += 90.0f;
 
-			SetAbsOrigin( tr.endpos );
+			// The SLAM's origin is its middle, not its back
+			SetAbsOrigin( tr.endpos + tr.plane.normal * ( GetWeaponID() == WEAPON_HL2_SLAM ? 3.0f : 0.0f ) );
 
 			SetAbsAngles(angles);
 

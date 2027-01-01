@@ -9,6 +9,7 @@
 /////////////////////////////////////////////////////////////////////////////
 #include "cbase.h"
 #include "ge_character_data.h"
+#include "filesystem.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -31,6 +32,8 @@ CGECharData::CGECharData()
 	szPrintName[0]	= '\0';
 	szShortName[0]	= '\0';
 	szBio[0]		= '\0';
+	szPortrait[0]	= '\0';
+	bHL2DM = false;
 }
 
 CGECharData::~CGECharData()
@@ -40,8 +43,8 @@ CGECharData::~CGECharData()
 
 GECharSkin::GECharSkin()
 {
-	szIdent[0] = szModel[0] = szHatModel[0] = szPreviewImg[0] = '\0';
-	iWorldSkin = iViewSkin = 0;
+	szIdent[0] = szModel[0] = szHatModel[0] = szPreviewImg[0] = szOverlayModel[0] = '\0';
+	iWorldSkin = iViewSkin = iOverlaySkin = 0;
 }
 
 
@@ -185,6 +188,58 @@ void GECharacters_EnsureParsed()
 		GECharacterDataParser.InitParser("scripts/character/*.X");
 		g_GECharacters.Sort();
 	}
+
+	// Imported characters go after the sorted ones, in file order, so the
+	// GoldenEye characters keep the same indexes on every client and server
+	// whether or not they have imported anything
+	GECharacters_LoadImported();
+}
+
+#define GE_IMPORTED_CHAR_PREFIX	"hl2dm_"
+
+static void GECharacters_FillFromKeyValues( CGECharData *pChar, KeyValues *pKeyValuesData );
+
+static int GECharacters_FileSort( const CUtlString *a, const CUtlString *b )
+{
+	return Q_stricmp( a->Get(), b->Get() );
+}
+
+int GECharacters_LoadImported()
+{
+	int added = 0;
+	CUtlVector<CUtlString> files;
+	FileFindHandle_t findHandle;
+	const char *fileName = filesystem->FindFirstEx( "scripts/character/" GE_IMPORTED_CHAR_PREFIX "*.txt", "MOD", &findHandle );
+	while ( fileName )
+	{
+		files.AddToTail( fileName );
+		fileName = filesystem->FindNext( findHandle );
+	}
+	filesystem->FindClose( findHandle );
+
+	// The same order everywhere, whatever order the folder lists them in
+	files.Sort( GECharacters_FileSort );
+
+	for ( int i = 0; i < files.Count(); i++ )
+	{
+		char ident[64];
+		Q_StripExtension( files[i].Get(), ident, sizeof( ident ) );
+		if ( g_GECharacters.Get( ident ) )
+			continue;
+
+		char path[MAX_PATH];
+		Q_snprintf( path, sizeof( path ), "scripts/character/%s", files[i].Get() );
+		KeyValues *pKV = new KeyValues( ident );
+		if ( pKV->LoadFromFile( filesystem, path, "MOD" ) )
+		{
+			CGECharData *pChar = g_GECharacters.Add( ident );
+			GECharacters_FillFromKeyValues( pChar, pKV );
+			pChar->bHL2DM = true;
+			added++;
+		}
+		pKV->deleteThis();
+	}
+	return added;
 }
 
 void GECharacters_Precache( void *pUser )
@@ -201,6 +256,8 @@ void GECharacters_Precache( void *pUser )
 				CBaseEntity::PrecacheModel( pChar->m_pSkins[k]->szModel );
 			if ( pChar->m_pSkins[k]->szHatModel[0] != '\0' )
 				CBaseEntity::PrecacheModel( pChar->m_pSkins[k]->szHatModel );
+			if ( pChar->m_pSkins[k]->szOverlayModel[0] != '\0' && filesystem->FileExists( pChar->m_pSkins[k]->szOverlayModel, "GAME" ) )
+				CBaseEntity::PrecacheModel( pChar->m_pSkins[k]->szOverlayModel );
 		}
 	}
 }
@@ -208,11 +265,21 @@ PRECACHE_REGISTER_FN( GECharacters_Precache );
 
 void CGECharacterDataParser::Parse( KeyValues *pKeyValuesData, const char *szFileWithoutEXT )
 {
+	// Imported characters are added after sorting (GECharacters_LoadImported)
+	if ( !Q_strnicmp( szFileWithoutEXT, GE_IMPORTED_CHAR_PREFIX, Q_strlen( GE_IMPORTED_CHAR_PREFIX ) ) )
+		return;
+
 	CGECharData *pChar = g_GECharacters.Add( szFileWithoutEXT );
+	GECharacters_FillFromKeyValues( pChar, pKeyValuesData );
+}
+
+static void GECharacters_FillFromKeyValues( CGECharData *pChar, KeyValues *pKeyValuesData )
+{
 
 	Q_strncpy( pChar->szPrintName,	pKeyValuesData->GetString("printname",		"#GE_UNNAMED"),	MAX_CHAR_IDENT );
 	Q_strncpy( pChar->szShortName,	pKeyValuesData->GetString("shortname",		"#GE_UNNAMED"),	MAX_CHAR_NAME  );
 	Q_strncpy( pChar->szBio,		pKeyValuesData->GetString("bio",			""			 ),	MAX_CHAR_BIO   );
+	Q_strncpy( pChar->szPortrait,	pKeyValuesData->GetString("portrait",		""			 ),	MAX_MODEL_PATH );
 
 	// Load our weight
 	pChar->iWeight = pKeyValuesData->GetInt( "weight" );
@@ -248,6 +315,8 @@ void CGECharacterDataParser::Parse( KeyValues *pKeyValuesData, const char *szFil
 			Q_strncpy( skin->szPreviewImg,	pSkinData->GetString("previewimg", "unknown"	 ),	MAX_CHAR_NAME  );
 			Q_strncpy( skin->szModel,		pSkinData->GetString("model",	   ""			 ),	MAX_MODEL_PATH );
 			Q_strncpy( skin->szHatModel,	pSkinData->GetString("hatmodel",   ""			 ),	MAX_MODEL_PATH );
+			Q_strncpy( skin->szOverlayModel, pSkinData->GetString("overlaymodel", ""		 ),	MAX_MODEL_PATH );
+			skin->iOverlaySkin = pSkinData->GetInt( "overlayskin", 0 );
 			
 			skin->iViewSkin	 = pSkinData->GetInt( "viewmodelskin",  0 );
 			skin->iWorldSkin = pSkinData->GetInt( "worldmodelskin", 0 );

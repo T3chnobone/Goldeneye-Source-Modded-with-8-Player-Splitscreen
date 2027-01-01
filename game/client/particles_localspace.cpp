@@ -7,6 +7,9 @@
 #include "cbase.h"
 #include "particles_simple.h"
 #include "particles_localspace.h"
+#ifdef GE_DLL
+#include "ge_splitscreen_client.h"
+#endif
 
 #include "tier0/memdbgon.h"
 
@@ -36,6 +39,9 @@ CSmartPtr<CLocalSpaceEmitter> CLocalSpaceEmitter::Create( const char *pDebugName
 	pRet->m_hEntity = hEntity;
 	pRet->m_nAttachment = nAttachment;
 	pRet->m_fFlags = fFlags;
+#ifdef GE_DLL
+	pRet->GetBinding().SetOwnerEntity( hEntity );
+#endif
 	
 	pRet->SetupTransformMatrix();
 
@@ -84,6 +90,10 @@ void CLocalSpaceEmitter::RenderParticles( CParticleRenderIterator *pIterator )
 	const matrix3x4_t &mLocalToWorld = GetTransformMatrix();
 	const VMatrix &mModelView = ParticleMgr()->GetModelView();
 
+#ifdef GE_DLL
+	C_BaseEntity *pViewModel = ( m_fFlags & FLE_VIEWMODEL ) ? ClientEntityList().GetBaseEntityFromHandle( m_hEntity ) : NULL;
+#endif
+
 	const SimpleParticle *pParticle = (const SimpleParticle *)pIterator->GetFirst();
 	while ( pParticle )
 	{
@@ -94,7 +104,11 @@ void CLocalSpaceEmitter::RenderParticles( CParticleRenderIterator *pIterator )
 		// Correct viewmodel squashing
 		if ( m_fFlags & FLE_VIEWMODEL )
 		{
+#ifdef GE_DLL
+			GESS_FormatViewModelAttachment( pViewModel, worldPos, false );
+#else
 			FormatViewModelAttachment( worldPos, false );
+#endif
 		}
 
 		TransformParticle( mModelView, worldPos, screenPos );

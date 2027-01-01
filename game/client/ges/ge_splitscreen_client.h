@@ -49,7 +49,7 @@ enum GESSSlotMenu_t
 // Pages of the START menu during a match (left / right cycles them)
 enum
 {
-	GESS_GAMEPAGE_LEADERBOARD = 0,
+	GESS_GAMEPAGE_LEADERBOARD = 0,	// "Scores": Play / Pause game, this player's rank and the placings
 	GESS_GAMEPAGE_TEAM,			// Swap team (team games only)
 	GESS_GAMEPAGE_CONTROLLER,	// Invert look, look sensitivity, Calibrate Sticks
 	GESS_GAMEPAGE_EXIT,			// Exit game, and Commit Suicide under it
@@ -106,6 +106,13 @@ enum
 	GESS_EXITBTN_SUICIDE,
 	GESS_EXITBTN_COUNT
 };
+// The Scores page's buttons (side by side)
+enum
+{
+	GESS_SCOREBTN_PLAY = 0,		// Close the menu
+	GESS_SCOREBTN_PAUSE,		// Pause the match for everyone (Resume game while paused)
+	GESS_SCOREBTN_COUNT
+};
 enum
 {
 	GESS_CONFIRM_NONE = 0,
@@ -161,6 +168,9 @@ public:
 	int  GetSlotMenuConfirm( int slot ) const			{ return m_Slots[slot].menuConfirm; }
 	int  GetSlotMenuConfirmSel( int slot ) const		{ return m_Slots[slot].menuConfirmSel; }
 	bool CanSlotSuicide( int slot ) const;	// Alive: the Commit Suicide button works
+	// The match paused for everyone from a START menu's Scores page (the engine's pause)
+	bool IsMatchPaused() const;
+	void SetMatchPaused( bool bPaused );
 	// Player 1's START menu takes the mouse (a cursor shows; clicks don't fire)
 	bool WantsMenuMouse() const;
 	// The mouse over (bClick false) or clicking (true) something in player 1's START menu
@@ -180,13 +190,27 @@ public:
 	// Testing: what a button does in the START menu
 	void DebugGameMenu( int slot, const char *what );
 	int  GetSlotProfile( int slot ) const				{ return m_Slots[slot].profile; }
+	// In the menus' lobby: a joined guest has the "Leave" entry picked (not a profile)
+	bool IsSlotOnLeave( int slot ) const				{ return m_Slots[slot].onLeave; }
+	// Lobby: the player pressed A (the bottom face button) to accept the profile shown.
+	// Player 1's is their lobby profile lock (LockHostLobbyProfile).
+	bool IsSlotProfileAccepted( int slot ) const;
+	// Joined players (with a controller) who still have to accept their profile before a
+	// match can start: fills slots (0 = player 1), returns how many
+	int  GetUnacceptedSlots( int *slots, int maxSlots ) const;
 	int  GetSlotTeam( int slot ) const					{ return m_Slots[slot].team; }
 	const char *GetSlotName( int slot ) const;
+	// The name player 1 plays under in a split screen match on our own server: their
+	// profile's name. NULL = their own (Steam) name (Guest profile, online games).
+	// C_PlayerResource::UpdatePlayerName uses it, so every name on screen follows it.
+	const char *GetHostDisplayName() const;
 	// Controllers belong to players in the order they press a button: the first
 	// one is player 1 (and drives the menus), later ones players 2-8.
 	// -1 = no controller (player 1 can always use keyboard and mouse).
 	int  GetSlotPad( int slot ) const;
 	int  GetPadSlot( int pad ) const;
+	// The controller that drove the game's own menus last (-1 = none yet)
+	int  GetMenuNavPad() const						{ return m_iMenuNavPad; }
 	// No controller has claimed player 1 yet (the main menu shows a hint)
 	bool IsWaitingForHostPad() const;
 	// A connected controller that isn't playing yet (can press START to join)
@@ -198,6 +222,11 @@ public:
 	// Split screen reads the controllers: the engine's own controller buttons
 	// (Xbox pads through XInput) must not run key bindings for player 1
 	bool ShouldBlockEnginePadButtons() const;
+	// In the menus, from launch until player 1 has pressed START and then accepted their
+	// profile with A: no other input (mouse, keyboard, key bindings, other controllers,
+	// player 1's other buttons) does anything. Only START, then player 1's d-pad left /
+	// right and A on the Players list's profile.
+	bool IsMenuInputLocked() const;
 	// The engine asks before Esc / an Xbox pad's START opens or closes its pause
 	// menu: true when it's a controller's START in a split screen game (that
 	// player's own START menu opens instead, the game's pause menu stays shut)
@@ -206,11 +235,34 @@ public:
 	bool IsSlotProfileInUse( int profile, int ignoreSlot ) const;
 	int  NextFreeProfile( int slot, int current ) const;
 	// The next (dir 1) or previous (dir -1) profile or Guest that no other
-	// player is using, wrapping round (LB / RB in the lobby)
+	// player is using, wrapping round (d-pad left / right in the lobby)
 	int  CycleProfile( int slot, int current, int dir ) const;
+	// In the menus: the profile picked on the Split Screen menu's Profiles page becomes
+	// player 1's (the player driving the menus). False if another player has it.
+	bool SetHostLobbyProfile( int profile );
+	// Once player 1 has picked their profile and moved on to run the menus, it's
+	// locked (no d-pad left / right, no Profiles page pick) until they leave the Split Screen
+	// menu and open it again
+	void LockHostLobbyProfile()						{ m_bHostProfileLocked = m_Slots[0].profile >= 0 || m_Slots[0].profileChosen; }
+	void UnlockHostLobbyProfile()					{ m_bHostProfileLocked = false; }
+	bool IsHostLobbyProfileLocked() const			{ return m_bHostProfileLocked; }
 
 	// Testing: join a guest as if it pressed START (needs its controller connected)
 	void DebugJoin( int slot );
+	// Pad Hub: put a controller in the lobby as another game had it (player slot,
+	// profile index or -1). Menus only, and only a controller nobody holds yet.
+	// profile -1: the first free one, -2: Guest. bAccepted: Pad Hub already knows who
+	// they are, so they don't press START / accept their profile (player 1: no input lock).
+	bool JoinPadFromHub( int pad, int slot, int profile, bool bAccepted = false );
+	bool IsHostFromPadHub() const					{ return m_bHostFromHub && m_iSlotPad[0] >= 0; }
+	// The frame player 1 last accepted their profile with A (that A press does nothing else)
+	int  GetHostAcceptFrame() const					{ return m_iHostAcceptFrame; }
+	// Put the menu cursor here as soon as it shows (a drop-down list just opened)
+	void WarpMenuCursor( int x, int y )				{ m_iCursorWarpX = x; m_iCursorWarpY = y; m_bCursorWarpPending = true; }
+	// The Split Screen menu is being driven with player 1's controller: one gold box
+	// moves, and the mouse pointer hides until the mouse itself moves
+	void SetMenuPadMode( bool bPad )				{ m_bMenuPadMode = bPad; }
+	bool IsMenuPadMode() const						{ return m_bMenuPadMode; }
 	void DebugCycleProfile( int slot, int dir );
 
 	// Profile list entries offered in the join menu: every profile followed by "Guest"
@@ -309,9 +361,12 @@ private:
 		int		profile;			// Profile index, -1 = default guest profile
 		QAngle	angles;				// Locally integrated view angles for guests
 		int		angleResetSeen;		// Last server angle reset serial applied (-1 = none yet)
+		int		vehicleSeen;		// Entity index of the vehicle we last saw them in (0 = none): Half-Life 2's airboat
 		float	joinSentTime;
 		signed char pendingCycle;	// Weapon cycle waiting for the next usercmd
 		bool	profileChosen;		// Player 1 picked a profile (or Guest) themselves
+		bool	profileAccepted;	// Lobby: A pressed on the profile shown (guests; player 1 uses m_bHostProfileLocked)
+		bool	onLeave;			// Lobby: the "Leave" entry after Guest is picked (A leaves). Never a real profile.
 		bool	debugNoPad;		// Joined with ges_ss_debug_join: works without a controller
 		float	menuRepeatTime;		// Stick navigation repeat timer
 		int		team;				// Chosen team (TEAM_MI6 / TEAM_JANUS / MAX_GE_TEAMS = auto), 0 = not asked yet
@@ -333,7 +388,7 @@ private:
 	void CloseCalibrate( int slot, bool bKeep );
 	void SetCalDeadzone( int slot, int stick, float inner );
 	// The Controller page and Calibrate Sticks screen with a controller (false: not on them)
-	bool UpdateControllerPage( int slot, const GESSPadState_t &pad, int vdir, float dt );
+	bool UpdateControllerPage( int slot, const GESSPadState_t &pad, int vdir, int hdir );
 	bool IsInGame() const;
 	bool IsGameUIVisible() const;
 
@@ -372,6 +427,9 @@ private:
 	void LeaveSlot( int slot );
 	void ApplyHostProfile();
 	void RestoreHostName();
+	// ges_ss_host 1 <character> ["<profile name>"]: the server uses the name in its own
+	// messages (chat, console), see CGEMPPlayer::SetSplitHostName
+	void SendHostCommand();
 
 	int  ComputeButtons( const GESSPadState_t &pad ) const;
 	// Reload button like the N64 game: a tap reloads (when it's let go), held for
@@ -428,7 +486,12 @@ private:
 	// Joystick-driven mouse
 	float	m_flCursorX, m_flCursorY;
 	bool	m_bPadMouseDown;
+	bool	m_bCursorWarpPending;
+	int		m_iCursorWarpX, m_iCursorWarpY;
+	int		m_iHostAcceptFrame;
 	bool	m_bCursorWasVisible;
+	bool	m_bMenuPadMode;			// SetMenuPadMode
+	bool	m_bMouseParked;			// The pointer is parked out of the way (m_bMenuMouseHidden)
 
 	// The game's own menus (main menu, pause menu, dialogs) driven by player 1's
 	// controller: key presses sent to vgui like an Xbox pad's
@@ -454,10 +517,14 @@ private:
 	// their own name is put back when they leave the game
 	bool	m_bApplyHostProfile;
 	bool	m_bHostRenamed;
+	char	m_szHostNameSent[GES_SS_PROFILE_NAME_LEN];	// Name last sent with ges_ss_host ("" = own name)
 
 	// Player 1 picks a profile (and team) in their own viewport like everyone else
 	// once a split screen game starts. Remembered across map changes.
 	bool	m_bHostChosen;			// Picked a profile at least once
+	bool	m_bHostProfileLocked;	// Player 1's lobby profile can't change (LockHostLobbyProfile)
+	bool	m_bHostAccepted;		// This player 1 (controller) has accepted a profile with A since taking control
+	bool	m_bHostFromHub;			// This player 1 came from Pad Hub (in charge of its menus): nothing to accept
 	bool	m_bHostAppliedThisLevel;	// Their team / character were sent this map
 	float	m_flHidePanelsUntil;	// Keep the normal team / character menus closed for a bit
 
@@ -486,11 +553,26 @@ C_BaseEntity *GESS_GetRenderViewer();
 bool GESS_ShouldSuppressGameMenus();
 // The Split Screen menu is open (it reads the controllers itself)
 bool GESS_IsSplitScreenMenuOpen();
+// The Players list (the lobby, bottom right) is on screen: with the Split Screen menu,
+// or on its own while player 1 picks their profile after pressing START
+bool GESS_IsLobbyPickerShown();
+// A drop-down list of the Split Screen menu is open: player 1's stick / d-pad moves
+// through it and A / RT chooses (or the mouse, with a click)
+bool GESS_IsMenuDropdownOpen();
+// Where the Split Screen menu's gold box is (or the highlighted choice of its open
+// drop-down list), in screen pixels: the mouse pointer comes back there
+bool GESS_GetMenuFocusPoint( int &x, int &y );
+// At launch, until Pad Hub has said who's playing (or isn't running): the Press START
+// prompt waits, so it doesn't flash up when Pad Hub then settles player 1
+bool GESS_PadHubDeciding();
 // A split screen guest of this client (their gun is drawn with their viewmodel)
 bool GESS_IsLocalGuest( C_BaseEntity *pEntity );
 // The camera a player's view was last drawn with (split screen only). Viewmodel
 // attachments (muzzle flashes, shells, tracers) are worked out in this view.
 bool GESS_GetPlayerViewSetup( C_BaseEntity *pPlayer, Vector &origin, QAngle &angles, float &fov, float &fovViewmodel );
+// Corrects a position on a first person gun for the gun's field of view, in the camera
+// of the player it belongs to (the main view outside split screen)
+void GESS_FormatViewModelAttachment( C_BaseEntity *pViewModel, Vector &vOrigin, bool bInverse );
 // Guests' guns are placed with player 1's, before entities simulate (ges_ss_vm_early)
 bool GESS_PlaceGuestViewModelsEarly();
 // Testing (ges_ss_debug_vm): log where a player's first person gun is relative to their view

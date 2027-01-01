@@ -163,6 +163,10 @@ public:
 
 	virtual CBaseEntity	*GiveNamedItem( const char *szName, int iSubType = 0 );
 	virtual void  GiveDefaultItems();
+	// Laptop Gun cheat (ge_cheat_laptopgun): gives one if we haven't got it, and with
+	// bSwitchTo makes it the weapon in hand. Returns it, or NULL when the cheat is off.
+	virtual CBaseCombatWeapon *GiveLaptopGunCheat( bool bSwitchTo );
+	virtual void  StripAllWeapons();
 	virtual bool  ClientCommand( const CCommand &args );
 
 	virtual float GetLastNameChangeTime()		{ return m_flLastNameChange; };
@@ -185,6 +189,7 @@ public:
 	int  GetSplitAngleReset() const				{ return m_nSplitAngleReset; }
 	void SetSplitGuest( int iOwnerEntIndex, int iSlot );
 	void UpdateSplitGuestState();
+	void UpdateSplitViewZ();
 	void SplitCycleWeapon( int dir );
 
 	// Player 1 of a split screen game (ges_ss_host): GoldenEye's team / character
@@ -193,6 +198,11 @@ public:
 	bool IsSplitHost() const					{ return m_bSplitHost; }
 	void SetSplitHost( bool bHost, const char *character );
 	void ApplySplitHostCharacter();
+	// Player 1 plays under their split screen profile's name (ges_ss_host ... "<name>"),
+	// NULL / "" = their own (engine) name again. While it's in use the engine's name
+	// isn't synced over it (CGERules::ClientSettingsChanged).
+	void SetSplitHostName( const char *name );
+	bool HasSplitHostName() const				{ return m_bSplitHostNamed; }
 
 	// Guests act like humans to the game rules even though the engine sees a fake client
 	virtual bool IsBot() const					{ return IsSplitGuest() ? false : BaseClass::IsBot(); }
@@ -244,8 +254,10 @@ protected:
 	CNetworkQAngle( m_angSplitReset );			// The forced view angles
 	CNetworkVar( int, m_iSplitClip );			// Active weapon clip, for the owner's split HUD
 	CNetworkVar( int, m_iSplitAmmo );			// Active weapon reserve ammo, for the owner's split HUD
+	CNetworkVar( float, m_flSplitViewZ );		// Eye height (view offset z), so the owner can draw a smooth crouch
 
 	bool	m_bSplitHost;
+	bool	m_bSplitHostNamed;				// Using their split screen profile's name
 	char	m_szSplitHostChar[GE_CUSTOMCHAR_SPEC_LEN];	// Profile character (or CHAR_RANDOM_IDENT, or a custom spec)
 	float	m_flSplitHostCharTime;			// When to give a split screen host their character, 0 = not pending
 

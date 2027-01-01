@@ -2043,6 +2043,10 @@ void CBaseHudChat::ChatPrintf( int iPlayerIndex, int iFilter, const char *fmt, .
 	else
 	{
 		engine->GetPlayerInfo( iPlayerIndex, &sPlayerInfo );
+		// The name shown for them (split screen player 1's profile name), which is
+		// the one the server puts in the message
+		if ( g_PR && g_PR->IsConnected( iPlayerIndex ) )
+			Q_strncpy( sPlayerInfo.name, g_PR->GetPlayerName( iPlayerIndex ), sizeof( sPlayerInfo.name ) );
 	}	
 
 	int bufSize = (strlen( pmsg ) + 1 ) * sizeof(wchar_t);

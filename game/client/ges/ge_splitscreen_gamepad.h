@@ -20,6 +20,8 @@
 #pragma once
 #endif
 
+#include "Color.h"
+
 #define GES_SS_MAX_PADS 8
 
 enum GESSPadButton_t
@@ -47,6 +49,31 @@ enum GESSPadButton_t
 
 #define GESS_PADBIT( b ) ( 1u << (b) )
 
+// What kind of controller it is, for the button names its player sees
+enum GESSPadType_t
+{
+	GESS_PADTYPE_XBOX = 0,	// Xbox, XInput and anything we can't tell (the names the game uses)
+	GESS_PADTYPE_PS4,		// PlayStation 3 / 4: Cross, Circle, Square, Triangle, L1 / R1, OPTIONS
+	GESS_PADTYPE_PS5,		// DualSense: as PS4, CREATE for Back
+	GESS_PADTYPE_SWITCH,	// Nintendo Switch Pro / Joy-Con: A B X Y by their labels, L / R, ZL / ZR, +
+
+	GESS_PADTYPE_COUNT
+};
+
+// A prompt written with the game's (Xbox) button names, with the names this kind of
+// controller uses: A B X Y, LB RB LT RT, LEFT / RIGHT TRIGGER, START, BACK, L3 R3.
+// Only whole words in capitals are changed. Returns buf.
+const char *GESS_PadPrompt( const char *pszText, int padType, char *buf, int bufLen );
+// The same, for the controller of split screen player slot (0 = player 1). A player
+// without a controller gets the game's names.
+const char *GESS_SlotPadPrompt( const char *pszText, int slot, char *buf, int bufLen );
+const char *GESS_PadTypeName( int padType );
+// Player slot 0-7's light bar colour
+Color GESS_PlayerLightColor( int slot );
+// For a prompt that's for no one player: the names of the kind every connected
+// controller is, or the game's names when they're mixed or none is connected
+const char *GESS_AnyPadPrompt( const char *pszText, char *buf, int bufLen );
+
 struct GESSPadState_t
 {
 	bool	connected;
@@ -63,6 +90,40 @@ struct GESSPadState_t
 	bool WasPressed( GESSPadButton_t b ) const	{ return ( pressed & GESS_PADBIT( b ) ) != 0; }
 	bool WasReleased( GESSPadButton_t b ) const	{ return ( released & GESS_PADBIT( b ) ) != 0; }
 };
+
+// Menus are driven by the right stick and the right trigger only (the d-pad and
+// face buttons don't move or choose in any menu).
+// The right stick's direction past the threshold: 0 up, 1 down, 2 left, 3 right, -1 none
+inline int GESS_MenuStickDir( const GESSPadState_t &pad, float threshold = 0.6f )
+{
+	if ( !pad.connected )
+		return -1;
+	if ( fabsf( pad.ry ) >= threshold && fabsf( pad.ry ) >= fabsf( pad.rx ) )
+		return pad.ry > 0 ? 0 : 1;
+	if ( fabsf( pad.rx ) >= threshold )
+		return pad.rx < 0 ? 2 : 3;
+	return -1;
+}
+
+// A controller's buttons as a menu sees them: the d-pad bits are the right stick,
+// the A bit is the right trigger, and the real d-pad and A are left out
+inline unsigned int GESS_MenuPadBits( const GESSPadState_t &pad )
+{
+	if ( !pad.connected )
+		return 0;
+	static const unsigned int s_Dir[4] =
+	{
+		GESS_PADBIT( GESS_PAD_DPAD_UP ), GESS_PADBIT( GESS_PAD_DPAD_DOWN ),
+		GESS_PADBIT( GESS_PAD_DPAD_LEFT ), GESS_PADBIT( GESS_PAD_DPAD_RIGHT ),
+	};
+	unsigned int b = pad.buttons & ~( s_Dir[0] | s_Dir[1] | s_Dir[2] | s_Dir[3] | GESS_PADBIT( GESS_PAD_A ) | GESS_PADBIT( GESS_PAD_RT ) );
+	const int d = GESS_MenuStickDir( pad );
+	if ( d >= 0 )
+		b |= s_Dir[d];
+	if ( pad.IsDown( GESS_PAD_RT ) )
+		b |= GESS_PADBIT( GESS_PAD_A );
+	return b;
+}
 
 class IGESSPadBackend;
 
@@ -101,7 +162,16 @@ public:
 		bool	measured;	// Rest measured (else the fixed ges_ss_pad_deadzone is used)
 	};
 	const char *GetPadName( int index ) const;
+	int GetPadType( int index ) const;	// GESSPadType_t
 	const char *GetPadId( int index ) const;
+	// SDL's device path ("" with XInput or an SDL before 2.24) and an Xbox pad's XInput slot 1-4 (0 = unknown),
+	// which Pad Hub matches controllers by
+	const char *GetPadPath( int index ) const;
+	int GetPadXInput( int index ) const;
+	int GetPadSDLType( int index ) const;	// SDL_GameControllerType: 1 Xbox 360, 2 Xbox One, 4 PS4, 5 PS5; 0 unknown
+	// Light the controller for split screen player slot (0-7): PS4 / PS5 light bar in the
+	// player's colour, PS5 / Switch player lights. Only sent when it changes.
+	void SetPadPlayerLight( int index, int slot );
 	const StickCal_t &GetStickCal( int index, int stick ) const;	// stick 0 left, 1 right
 	float GetStickOuter( int index, int stick ) const;			// The reach used as 100%
 	void Recalibrate();				// Forget the connected controllers' calibration, measure again
@@ -147,6 +217,12 @@ private:
 	GESSPadState_t m_Pads[GES_SS_MAX_PADS];
 	char		m_szPadId[GES_SS_MAX_PADS][128];
 	char		m_szPadName[GES_SS_MAX_PADS][64];
+	char		m_szPadPath[GES_SS_MAX_PADS][260];
+	int			m_iPadXInput[GES_SS_MAX_PADS];
+	int			m_iPadSDLType[GES_SS_MAX_PADS];
+	int			m_iPadLight[GES_SS_MAX_PADS];		// Player slot its lights show, -1 = not set
+	char		m_szLightPadId[GES_SS_MAX_PADS][128];
+	int			m_iPadType[GES_SS_MAX_PADS];
 	int			m_iPadCal[GES_SS_MAX_PADS];		// Index in m_Cals, -1 = none
 	RestWindow_t m_Rest[GES_SS_MAX_PADS][2];
 	float		m_RawStick[GES_SS_MAX_PADS][4];	// lx ly rx ry before the dead zone

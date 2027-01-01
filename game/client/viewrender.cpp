@@ -4685,6 +4685,11 @@ void CRendering3dView::DrawTranslucentRenderables( bool bInSkybox, bool bShadowD
 							}
 							else if ( bUsesPowerOfTwoFB )
 							{
+#ifdef GE_DLL
+								if ( GESS_IsSplitActive() )
+									UpdateRefractTexture();	// split screen: only the view being drawn
+								else
+#endif
 								UpdateRefractTexture(0, 0, rt->GetActualWidth(), rt->GetActualHeight());
 							}
 						}

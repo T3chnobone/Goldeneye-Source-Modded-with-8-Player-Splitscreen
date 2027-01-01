@@ -30,7 +30,7 @@ void CGEGrenade::Spawn( void )
 {
 	Precache();
 	BaseClass::Spawn();
-	SetModel( "models/weapons/grenade/w_grenade.mdl" );
+	SetModel( m_iWeaponID == WEAPON_HL2_GRENADE ? "models/weapons/w_grenade.mdl" : "models/weapons/grenade/w_grenade.mdl" );
 	
 	// So NPC's can "see" us
 	AddFlag( FL_OBJECT );
@@ -64,6 +64,8 @@ void CGEGrenade::Precache( void )
 {
 	BaseClass::Precache();
 	PrecacheModel("models/weapons/grenade/w_grenade.mdl");
+	if ( m_iWeaponID == WEAPON_HL2_GRENADE )
+		PrecacheModel( "models/weapons/w_grenade.mdl" );
 }
 
 void CGEGrenade::SetTimer( float detonateDelay )

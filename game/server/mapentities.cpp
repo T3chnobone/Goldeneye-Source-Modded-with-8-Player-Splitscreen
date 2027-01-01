@@ -18,6 +18,9 @@
 #include "datacache/imdlcache.h"
 #include "world.h"
 #include "toolframework/iserverenginetools.h"
+#ifdef GE_DLL
+#include "ge_hl2dm_entities.h"
+#endif
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -525,6 +528,12 @@ void MapEntity_PrecacheEntity( const char *pEntData, int &nStringSize )
 		Error( "classname missing from entity!\n" );
 	}
 
+#ifdef GE_DLL
+	// HL2DM maps: their weapons etc. become GoldenEye spawners
+	char geSlot[8];
+	const bool bGERemapped = GEHL2DM_RemapEntity( className, sizeof( className ), geSlot, sizeof( geSlot ) );
+#endif
+
 	// Construct via the LINK_ENTITY_TO_CLASS factory.
 	CBaseEntity *pEntity = CreateEntityByName(className);
 
@@ -534,6 +543,10 @@ void MapEntity_PrecacheEntity( const char *pEntData, int &nStringSize )
 	if ( pEntity != NULL )
 	{
 		pEntity->ParseMapData(&entData);
+#ifdef GE_DLL
+		if ( bGERemapped )
+			GEHL2DM_FinishRemappedEntity( pEntity, className, geSlot );
+#endif
 		pEntity->Precache();
 		UTIL_RemoveImmediate( pEntity );
 	}
@@ -555,6 +568,13 @@ const char *MapEntity_ParseEntity(CBaseEntity *&pEntity, const char *pEntData, I
 		Error( "classname missing from entity!\n" );
 	}
 
+#ifdef GE_DLL
+	// HL2DM maps: their weapons etc. become GoldenEye spawners (also when a
+	// new round makes the map's entities again)
+	char geSlot[8];
+	const bool bGERemapped = GEHL2DM_RemapEntity( className, sizeof( className ), geSlot, sizeof( geSlot ) );
+#endif
+
 	pEntity = NULL;
 	if ( !pFilter || pFilter->ShouldCreateEntity( className ) )
 	{
@@ -572,6 +592,10 @@ const char *MapEntity_ParseEntity(CBaseEntity *&pEntity, const char *pEntData, I
 		if (pEntity != NULL)
 		{
 			pEntity->ParseMapData(&entData);
+#ifdef GE_DLL
+			if ( bGERemapped )
+				GEHL2DM_FinishRemappedEntity( pEntity, className, geSlot );
+#endif
 		}
 		else
 		{

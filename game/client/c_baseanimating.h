@@ -148,6 +148,11 @@ public:
 	void					GESetHideHead( bool bHide )	{ m_bGEHideHead = bHide; }
 	bool					GEIsHidingHead() const		{ return m_bGEHideHead; }
 	const matrix3x4_t		&GEGetUnhiddenBone( int iBone );
+	// Imported characters (HL2DM): another model is drawn on this one's bones
+	// (C_GECustomHead full body), so this model isn't drawn at all. It still
+	// animates, so attachments, the weapon and hit boxes work as usual.
+	void					GESetHideBody( bool bHide )	{ m_bGEHideBody = bHide; }
+	bool					GEIsHidingBody() const		{ return m_bGEHideBody; }
 #endif
 	virtual void ApplyBoneMatrixTransform( matrix3x4_t& transform );
  	virtual int	VPhysicsGetObjectList( IPhysicsObject **pList, int listMax );
@@ -624,6 +629,7 @@ private:
 
 	enum { GE_MAX_HIDDEN_HEAD_BONES = 16 };
 	bool							m_bGEHideHead;
+	bool							m_bGEHideBody;
 	const studiohdr_t				*m_pGEHeadBonesHdr;		// Model the list below was made for
 	int								m_nGEHeadBones;			// Head bone and the bones under it
 	short							m_iGEHeadBones[GE_MAX_HIDDEN_HEAD_BONES];

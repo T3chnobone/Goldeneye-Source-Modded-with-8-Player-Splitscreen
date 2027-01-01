@@ -348,6 +348,12 @@ int	ClientModeGENormal::KeyInput( int down, ButtonCode_t keynum, const char *psz
 	if ( IsJoystickCode( keynum ) && GESplitScreenClient()->ShouldBlockEnginePadButtons() )
 		return 0;
 
+	// Split screen: until player 1 has pressed START and accepted their profile, no
+	// key or mouse button runs a binding (the console key included). Closing the
+	// window (Alt+Tab, Delete) still quits: ge_window_close.cpp.
+	if ( GESplitScreenClient()->IsMenuInputLocked() )
+		return 0;
+
 	if ( engine->Con_IsVisible() )
 		return 1;
 

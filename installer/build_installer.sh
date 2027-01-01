@@ -10,11 +10,13 @@
 #   GES-SplitScreenMod-Setup-<version>.exe  offline setup with this version's files inside
 set -e
 cd "$(dirname "$0")"
-VERSION="${1:-0.3.0}"; TITLE="${2:-GoldenEye: Source - Split Screen Mod}"
+VERSION="${1:-0.4.0}"; TITLE="${2:-GoldenEye: Source - Split Screen Mod}"
 for f in client.dll server.dll SDL2.dll shadereditor.dll game_shader_generic_procshader.dll; do
   [ -f "payload/bin/$f" ] || { echo "missing payload/bin/$f"; exit 1; }
 done
 cp -r ../splitscreen_resources/materials ../splitscreen_resources/resource payload/
+# Laptop Gun cheat models, its weapon script, and the patched scenario / bot Python
+cp -r ../splitscreen_resources/models ../splitscreen_resources/scripts ../splitscreen_resources/python payload/
 cp ../splitscreen_resources/gameinfo.txt ../splitscreen_resources/steam.inf payload/
 # GoldenEyeSource.exe: starts the game without the Steam library (installer/launcher).
 # Use a prebuilt one in payload/ if present, otherwise build it with MinGW.

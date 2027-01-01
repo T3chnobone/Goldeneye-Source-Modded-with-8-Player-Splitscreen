@@ -42,7 +42,22 @@ All captured in game on the Vulkan renderer.
 
 ![START menu leaderboard](docs/screenshots/05b-start-menu-leaderboard-dials.png)
 
-## What's new
+## What's new in v0.4
+
+Full list: [docs/RELEASE_NOTES_v0.4.md](docs/RELEASE_NOTES_v0.4.md).
+
+- **Press START, Player One** screen; each player accepts their profile with A before the match.
+- Player 1's controller drives the game's own menus (right stick cursor, right trigger to click).
+- Button prompts and PS light bars match each player's controller; controller pictures in the lobby; **Pad Hub** support.
+- START menu **Scores page** with **Pause game** for everyone.
+- Map picker with pictures; **hold reload to open doors**; **Play Again / Return to Menu**.
+- Cheats: **Jump height**, **Turbo mode**, **No Radar**, **Health Display**, **Laptop Gun** (throw it as a sentry gun).
+- **Custom character heads** with your own texture.
+- **Half-Life 2: Deathmatch** characters, maps and weapons, read from your own install if you own it.
+- The setup installs **GoldenEyeSource.exe** (starts the game without the Steam library) and always downloads the latest release from GitHub.
+- Fixes: Create Server crash on Play, guest ragdoll crash, shotgun shells, split screen glass.
+
+## What's new (v0.1)
 
 ### Split screen
 - Up to 8 players, each with their own view, HUD and controls. Layouts: whole screen, top / bottom

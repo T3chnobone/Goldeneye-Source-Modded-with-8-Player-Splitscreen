@@ -32,6 +32,8 @@ Section "Desktop and Start menu shortcuts" SecShortcut
   ${Else}
     StrCpy $1 "$2"
   ${EndIf}
+  ; The shortcuts' "Start in" folder is the output path: the mod folder, not the backup folder
+  SetOutPath "$INSTDIR"
   CreateShortCut "$DESKTOP\${GAME_TITLE_FILE}.lnk" "$2" "$3" "$1" 0
   CreateDirectory "$SMPROGRAMS\${GAME_TITLE_FILE}"
   CreateShortCut "$SMPROGRAMS\${GAME_TITLE_FILE}\${GAME_TITLE_FILE}.lnk" "$2" "$3" "$1" 0

@@ -8,6 +8,7 @@
 #include "c_playerresource.h"
 #include "c_team.h"
 #include "gamestringpool.h"
+#include "ge_splitscreen_client.h"
 #ifdef GE_DLL
 #include "c_gemp_player.h"
 #endif
@@ -110,7 +111,10 @@ void C_PlayerResource::UpdatePlayerName( int slot )
 	player_info_t sPlayerInfo;
 	if ( IsConnected( slot ) && engine->GetPlayerInfo( slot, &sPlayerInfo ) )
 	{
-		m_szName[slot] = AllocPooledString( sPlayerInfo.name );
+		// Split screen: player 1 plays under their profile's name (the engine keeps
+		// their Steam name), so the scoreboard, kill feed etc. all show it
+		const char *pszHostName = ( slot == engine->GetLocalPlayer() && GESplitScreenClient() ) ? GESplitScreenClient()->GetHostDisplayName() : NULL;
+		m_szName[slot] = AllocPooledString( pszHostName ? pszHostName : sPlayerInfo.name );
 	}
 	else 
 	{

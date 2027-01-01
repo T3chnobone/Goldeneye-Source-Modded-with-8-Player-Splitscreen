@@ -110,6 +110,18 @@ CAmmoDef *GetAmmoDef()
 		def.AddAmmoTypeGE( AMMO_SHELL,			DMG_BLAST,	TRACER_NONE,			AMMO_SHELL_MAX,			50, 						AMMO_SHELL_CRATE,		AMMO_SHELL_ICON );
 		def.AddAmmoTypeGE( AMMO_ROCKET,			DMG_BLAST,	TRACER_NONE,			AMMO_ROCKET_MAX,		50, 						AMMO_ROCKET_CRATE,		AMMO_ROCKET_ICON );
 		def.AddAmmoTypeGE( AMMO_MOONRAKER,		DMG_BULLET,	TRACER_LINE_AND_WHIZ,	AMMO_MOONRAKER_MAX,		BULLET_IMPULSE(130, 2600),	AMMO_MOONRAKER_CRATE,	AMMO_MOONRAKER_ICON );
+
+		// Half-Life 2's ammo. Always here (and last), so ammo numbers don't depend on what was imported.
+		def.AddAmmoTypeGE( AMMO_HL2_PISTOL,			DMG_BULLET,	TRACER_LINE_AND_WHIZ,	AMMO_HL2_PISTOL_MAX,		BULLET_IMPULSE(115, 1100),	AMMO_HL2_PISTOL_CRATE,			AMMO_9MM_ICON );
+		def.AddAmmoTypeGE( AMMO_HL2_357,			DMG_BULLET,	TRACER_LINE_AND_WHIZ,	AMMO_HL2_357_MAX,			BULLET_IMPULSE(150, 1500),	AMMO_HL2_357_CRATE,				AMMO_MAGNUM_ICON );
+		def.AddAmmoTypeGE( AMMO_HL2_SMG1,			DMG_BULLET,	TRACER_LINE_AND_WHIZ,	AMMO_HL2_SMG1_MAX,			BULLET_IMPULSE(115, 1100),	AMMO_HL2_SMG1_CRATE,			AMMO_9MM_ICON );
+		def.AddAmmoTypeGE( AMMO_HL2_SMG1_GRENADE,	DMG_BLAST,	TRACER_NONE,			AMMO_HL2_SMG1_GRENADE_MAX,	50,							AMMO_HL2_SMG1_GRENADE_CRATE,	AMMO_SHELL_ICON );
+		def.AddAmmoTypeGE( AMMO_HL2_BUCKSHOT,		DMG_BULLET,	TRACER_LINE_AND_WHIZ,	AMMO_HL2_BUCKSHOT_MAX,		BULLET_IMPULSE(54, 1225),	AMMO_HL2_BUCKSHOT_CRATE,		AMMO_BUCKSHOT_ICON );
+		def.AddAmmoTypeGE( AMMO_HL2_AR2,			DMG_BULLET,	TRACER_LINE_AND_WHIZ,	AMMO_HL2_AR2_MAX,			BULLET_IMPULSE(130, 2000),	AMMO_HL2_AR2_CRATE,				AMMO_RIFLE_ICON );
+		def.AddAmmoTypeGE( AMMO_HL2_BOLT,			DMG_BULLET,	TRACER_NONE,			AMMO_HL2_BOLT_MAX,			50,							AMMO_HL2_BOLT_CRATE,			AMMO_TKNIFE_ICON );
+		def.AddAmmoTypeGE( AMMO_HL2_RPG,			DMG_BLAST,	TRACER_NONE,			AMMO_HL2_RPG_MAX,			50,							AMMO_HL2_RPG_CRATE,				AMMO_ROCKET_ICON );
+		def.AddAmmoTypeGE( AMMO_HL2_GRENADE,		DMG_BLAST,	TRACER_NONE,			AMMO_HL2_GRENADE_MAX,		50,							AMMO_HL2_GRENADE_CRATE,			AMMO_GRENADE_ICON );
+		def.AddAmmoTypeGE( AMMO_HL2_SLAM,			DMG_BLAST,	TRACER_NONE,			AMMO_HL2_SLAM_MAX,			50,							AMMO_HL2_SLAM_CRATE,			AMMO_REMOTEMINE_ICON );
 	}
 
 	return &def;
@@ -383,13 +395,15 @@ bool CGERules::FShouldSwitchWeapon( CBasePlayer *pPlayer, CBaseCombatWeapon *pWe
 		
 		// Never switch if we have explosives out
 		if ( myweapid == WEAPON_GRENADE_LAUNCHER || myweapid == WEAPON_ROCKET_LAUNCHER || myweapid == WEAPON_GRENADE ||
-			 myweapid == WEAPON_REMOTEMINE || myweapid == WEAPON_PROXIMITYMINE || myweapid == WEAPON_TIMEDMINE )
+			 myweapid == WEAPON_REMOTEMINE || myweapid == WEAPON_PROXIMITYMINE || myweapid == WEAPON_TIMEDMINE ||
+			 myweapid == WEAPON_HL2_RPG || myweapid == WEAPON_HL2_GRENADE || myweapid == WEAPON_HL2_SLAM )
 		{
 			return false;
 		} 
 		
 		// Also never automatically switch to esoteric explosives.
-		if (weapid == WEAPON_GRENADE || weapid == WEAPON_REMOTEMINE || weapid == WEAPON_PROXIMITYMINE || weapid == WEAPON_TIMEDMINE)
+		if (weapid == WEAPON_GRENADE || weapid == WEAPON_REMOTEMINE || weapid == WEAPON_PROXIMITYMINE || weapid == WEAPON_TIMEDMINE ||
+			weapid == WEAPON_HL2_GRENADE || weapid == WEAPON_HL2_SLAM)
 		{
 			return false;
 		}
@@ -435,6 +449,12 @@ void CGERules::ClientSettingsChanged( CBasePlayer *pPlayer )
 
 	if ( sv_report_client_settings.GetInt() == 1 )
 		UTIL_LogPrintf( "\"%s\" cl_cmdrate = \"%s\"\n", pPlayer->GetPlayerName(), engine->GetClientConVarValue( pPlayer->entindex(), "cl_cmdrate" ));
+
+	// Player 1 of a split screen game playing under their profile's name: the
+	// engine's name (their Steam name) mustn't replace it, nor count as name spam
+	CGEMPPlayer *pSplitHost = ToGEMPPlayer( pPlayer );
+	if ( pSplitHost && pSplitHost->HasSplitHostName() )
+		return;
 
 	const char *pszName = engine->GetClientConVarValue( pPlayer->entindex(), "name" );
 

@@ -830,7 +830,7 @@ void CNPC_GEBase::OnUpdateShotRegulator( void )
 	int minBurst = 1, maxBurst = 1;
 
 	// Hack for now to achieve appropriate fire rate?? (maybe change to GetNPCFireRate in the future?)
-	if ( pWeapon->GetWeaponID() == WEAPON_COUGAR_MAGNUM )
+	if ( pWeapon->GetWeaponID() == WEAPON_COUGAR_MAGNUM || pWeapon->GetWeaponID() == WEAPON_HL2_357 )
 	{
 		minRate = maxRate = pWeapon->GetFireRate() * 1.2f;
 		minRest = maxRest = pWeapon->GetFireRate() * 1.2f;
@@ -881,6 +881,8 @@ bool CNPC_GEBase::HasWeapon( CBaseEntity *pEnt )
 	return false;
 }
 
+extern bool GE_LaptopGunCheatAllows( CBaseEntity *pItem );
+
 bool CNPC_GEBase::BumpWeapon( CGEWeapon *pWeapon )
 {
 	bool canHaveWeapon = true;
@@ -889,7 +891,7 @@ bool CNPC_GEBase::BumpWeapon( CGEWeapon *pWeapon )
 	CGEBotPlayer *pBot = m_hBotPlayer.Get();
 	if ( pBot )
 	{
-		if ( !GEGameplay()->GetScenario()->CanPlayerHaveItem(pBot, pWeapon) )
+		if ( !GE_LaptopGunCheatAllows( pWeapon ) && !GEGameplay()->GetScenario()->CanPlayerHaveItem(pBot, pWeapon) )
 			return false;
 
 		if ( !g_pGameRules->CanHavePlayerItem( pBot, pWeapon ) )
@@ -936,7 +938,7 @@ bool CNPC_GEBase::BumpWeapon( CGEWeapon *pWeapon )
 			}
 		}
 	}
-	else if ( pBot && (GERules()->ShouldForcePickup(pBot, pWeapon) || pWeapon->GetWeaponID() == WEAPON_MOONRAKER) )
+	else if ( pBot && (GERules()->ShouldForcePickup(pBot, pWeapon) || pWeapon->GetWeaponID() == WEAPON_MOONRAKER || GE_IsHL2AmmolessWeapon( pWeapon->GetWeaponID() )) )
 	{
 		// If we didn't pick it up and the game rules say we should have anyway remove it from the world
 		pWeapon->SetOwner( NULL );
@@ -949,6 +951,9 @@ bool CNPC_GEBase::BumpWeapon( CGEWeapon *pWeapon )
 
 CBaseEntity	*CNPC_GEBase::GiveNamedItem( const char *pszName, int iSubType )
 {
+	// Half-Life 2 weapons that aren't available here become GoldenEye ones
+	pszName = GE_HL2WeaponResolveName( pszName );
+
 	// If I already own this type don't create one
 	if ( Weapon_OwnsThisType(pszName, iSubType) )
 		return NULL;

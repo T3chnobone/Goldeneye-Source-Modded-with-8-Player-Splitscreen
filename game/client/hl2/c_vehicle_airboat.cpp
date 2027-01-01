@@ -492,8 +492,21 @@ void C_PropAirboat::OnEnteredVehicle( C_BasePlayer *pPlayer )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+#ifdef GE_DLL
+static ConVar ges_debug_airboat( "ges_debug_airboat", "0", 0, "Prints the airboats' drawn position and angles every frame (client) to find jitter." );
+#endif
+
 void C_PropAirboat::Simulate()
 {
+#ifdef GE_DLL
+	if ( ges_debug_airboat.GetBool() )
+	{
+		C_BasePlayer *pDriver = m_hPlayer.Get();
+		Msg( "CLAB %d f%d t%.3f pos %.2f %.2f %.2f ang %.2f %.2f %.2f sim %.3f drv %d drvpos %.2f %.2f %.2f\n", entindex(), gpGlobals->framecount, gpGlobals->curtime,
+			GetAbsOrigin().x, GetAbsOrigin().y, GetAbsOrigin().z, GetAbsAngles().x, GetAbsAngles().y, GetAbsAngles().z, GetSimulationTime(),
+			pDriver ? pDriver->entindex() : 0, pDriver ? pDriver->GetAbsOrigin().x : 0.0f, pDriver ? pDriver->GetAbsOrigin().y : 0.0f, pDriver ? pDriver->GetAbsOrigin().z : 0.0f );
+	}
+#endif
 	UpdateHeadlight();
 	UpdateWake();
 

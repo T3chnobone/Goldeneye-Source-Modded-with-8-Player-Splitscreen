@@ -7,7 +7,7 @@ It runs on the current Source SDK Base 2013 Multiplayer (the 2025 engine update)
 This is the `ges-splitscreen` branch. It replaces the game's `client.dll` and `server.dll`; the
 GoldenEye: Source maps, models and sounds are unchanged.
 
-- **Easiest install**: download [GES-SplitScreenMod-Setup.exe](../../releases/latest/download/GES-SplitScreenMod-Setup.exe) and run it. It checks for Steam, Source SDK Base 2013 Multiplayer and GoldenEye: Source, downloads the newest version of the mod from [Releases](../../releases), backs up the files it replaces and adds an uninstaller. Running it again updates the mod. (No internet on the gaming PC? Use the `GES-SplitScreenMod-Setup-<version>.exe` from the release instead, which has the files inside.)
+- **Easiest install**: download [GES-SplitScreenMod-Setup.exe](../../releases/latest/download/GES-SplitScreenMod-Setup.exe) and run it. It checks for Steam, Source SDK Base 2013 Multiplayer and GoldenEye: Source, downloads the newest version of the mod from [Releases](../../releases), backs up the files it replaces and adds an uninstaller. Running it again updates the mod. (No internet on the gaming PC? Use the `GES-SplitScreenMod-Setup-<version>.exe` from the release instead, which has the files inside.) The setup also installs `GoldenEyeSource.exe` in the mod folder and points its desktop shortcut at it, so the game starts straight from the shortcut without opening the Steam library (Steam still has to be installed and signed in).
 - Install it by hand, controls and troubleshooting: [INSTALL_SPLITSCREEN.md](INSTALL_SPLITSCREEN.md)
 - How it works, every option and the full change list: [SPLITSCREEN.md](SPLITSCREEN.md)
 - Building, forking and publishing a release: [INSTALL_SPLITSCREEN.md](INSTALL_SPLITSCREEN.md#for-builders) and [GITHUB_SETUP.md](GITHUB_SETUP.md)
@@ -42,7 +42,22 @@ All captured in game on the Vulkan renderer.
 
 ![START menu leaderboard](docs/screenshots/05b-start-menu-leaderboard-dials.png)
 
-## What's new
+## What's new in v0.4
+
+Full list: [docs/RELEASE_NOTES_v0.4.md](docs/RELEASE_NOTES_v0.4.md).
+
+- **Press START, Player One** screen; each player accepts their profile with A before the match.
+- Player 1's controller drives the game's own menus (right stick cursor, right trigger to click).
+- Button prompts and PS light bars match each player's controller; controller pictures in the lobby; **Pad Hub** support.
+- START menu **Scores page** with **Pause game** for everyone.
+- Map picker with pictures; **hold reload to open doors**; **Play Again / Return to Menu**.
+- Cheats: **Jump height**, **Turbo mode**, **No Radar**, **Health Display**, **Laptop Gun** (throw it as a sentry gun).
+- **Custom character heads** with your own texture.
+- **Half-Life 2: Deathmatch** characters, maps and weapons, read from your own install if you own it.
+- The setup installs **GoldenEyeSource.exe** (starts the game without the Steam library) and always downloads the latest release from GitHub.
+- Fixes: Create Server crash on Play, guest ragdoll crash, shotgun shells, split screen glass.
+
+## What's new (v0.1)
 
 ### Split screen
 - Up to 8 players, each with their own view, HUD and controls. Layouts: whole screen, top / bottom

@@ -757,6 +757,7 @@ C_BaseAnimating::C_BaseAnimating() :
 	m_flOldCycle = 0;
 #ifdef GE_DLL
 	m_bGEHideHead = false;
+	m_bGEHideBody = false;
 	m_pGEHeadBonesHdr = NULL;
 	m_nGEHeadBones = 0;
 #endif
@@ -3247,6 +3248,11 @@ int C_BaseAnimating::DrawModel( int flags )
 	// Split screen: don't draw a player's own body, weapon and hat in their own viewport
 	if ( GESS_ShouldHideForCurrentView( this ) )
 		return 0;
+	// Another model is drawn on this one's bones in its place. Only skip the
+	// actual render: a bone-merged weapon asks its owner with DrawModel( 0 )
+	// (no STUDIO_RENDER) to set up the bones and draws only if that succeeds.
+	if ( m_bGEHideBody && ( flags & STUDIO_RENDER ) )
+		return 0;
 #endif
 
 	int drawn = 0;
@@ -4344,6 +4350,15 @@ void C_BaseAnimating::FireObsoleteEvent( const Vector& origin, const QAngle& ang
 
 			if ( iAttachment != -1 && m_Attachments.Count() > iAttachment )
 			{
+#ifdef GE_DLL
+				// Split screen: on the gun that fired. Below, it goes on player 1 whoever
+				// fired, so a gun behind a wall flashed at player 1's head.
+				if ( GESS_IsSplitActive() )
+				{
+					tempents->MuzzleFlash( atoi( options ), GetRefEHandle(), iAttachment + 1, bFirstPerson );
+					break;
+				}
+#endif
 				GetAttachment( iAttachment+1, attachOrigin, attachAngles );
 				int entId = render->GetViewEntity();
 				ClientEntityHandle_t hEntity = ClientEntityList().EntIndexToHandle( entId );

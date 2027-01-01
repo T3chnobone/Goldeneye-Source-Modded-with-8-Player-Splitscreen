@@ -72,6 +72,7 @@ public:
 	virtual void ShowScenarioHelp() { }
 
 	virtual void GiveDefaultItems();
+	virtual CBaseCombatWeapon *GiveLaptopGunCheat( bool bSwitchTo );
 
 	virtual bool Weapon_Switch( CBaseCombatWeapon *pWeapon, int viewmodelindex = 0 );
 	virtual void GiveNamedWeapon( const char* ident, int ammoCount, bool stripAmmo = false );

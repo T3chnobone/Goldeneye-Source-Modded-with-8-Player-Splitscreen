@@ -29,8 +29,13 @@ public:
 	virtual void	Precache( void );
 
 	virtual bool		IsInAir( void )			{ return true; }
-	virtual GEWeaponID	GetWeaponID( void )		{ return WEAPON_GRENADE_LAUNCHER; }
-	virtual const char* GetPrintName( void )	{ return "#GE_GrenadeLauncher"; }
+	CGEShell( void )							{ m_iWeaponID = WEAPON_GRENADE_LAUNCHER; }
+
+	// Which gun fired it: the grenade launcher, or Half-Life 2's SMG (its own model, and it
+	// goes off on whatever it hits first). Set it before the shell is spawned.
+	void				SetWeaponID( GEWeaponID id ) { m_iWeaponID = id; }
+	virtual GEWeaponID	GetWeaponID( void )		{ return m_iWeaponID; }
+	virtual const char* GetPrintName( void )	{ return GetWeaponPrintName( m_iWeaponID ); }
 	virtual int			GetCustomData( void )	{ return m_iBounceCount; }
 
 	virtual void	SetVelocity( const Vector &velocity, const AngularImpulse &angVelocity );
@@ -44,6 +49,7 @@ public:
 	virtual bool	CanExplode();
 
 private:
+	GEWeaponID m_iWeaponID;
 	int m_iBounceCount;
 	CHandle<SmokeTrail> m_hSmokeTrail;
 	float m_flFloorTimeout;

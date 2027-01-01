@@ -2905,6 +2905,9 @@ void CTempEnts::MuzzleFlash_Shotgun_Player( ClientEntityHandle_t hEntity, int at
 {
 	VPROF_BUDGET( "MuzzleFlash_Shotgun_Player", VPROF_BUDGETGROUP_PARTICLE_RENDERING );
 	CSmartPtr<CSimpleEmitter> pSimple = CSimpleEmitter::Create( "MuzzleFlash_Shotgun_Player" );
+#ifdef GE_DLL
+	pSimple->GetBinding().SetOwnerEntity( hEntity );
+#endif
 
 	pSimple->SetDrawBeforeViewModel( true );
 
@@ -2990,6 +2993,9 @@ void CTempEnts::MuzzleFlash_Shotgun_NPC( ClientEntityHandle_t hEntity, int attac
 	{
 		//Embers
 		CSmartPtr<CEmberEffect> pEmbers = CEmberEffect::Create( "muzzle_embers" );
+#ifdef GE_DLL
+		pEmbers->GetBinding().SetOwnerEntity( hEntity );
+#endif
 		pEmbers->SetSortOrigin( origin );
 
 		SimpleParticle	*pParticle;
@@ -3032,6 +3038,9 @@ void CTempEnts::MuzzleFlash_Shotgun_NPC( ClientEntityHandle_t hEntity, int attac
 	//
 	
 	CSmartPtr<CTrailParticles> pTrails = CTrailParticles::Create( "MuzzleFlash_Shotgun_NPC" );
+#ifdef GE_DLL
+	pTrails->GetBinding().SetOwnerEntity( hEntity );
+#endif
 	pTrails->SetSortOrigin( origin );
 
 	TrailParticle	*pTrailParticle;
@@ -3078,6 +3087,9 @@ void CTempEnts::MuzzleFlash_357_Player( ClientEntityHandle_t hEntity, int attach
 {
 	VPROF_BUDGET( "MuzzleFlash_357_Player", VPROF_BUDGETGROUP_PARTICLE_RENDERING );
 	CSmartPtr<CSimpleEmitter> pSimple = CSimpleEmitter::Create( "MuzzleFlash_357_Player" );
+#ifdef GE_DLL
+	pSimple->GetBinding().SetOwnerEntity( hEntity );
+#endif
 
 	pSimple->SetDrawBeforeViewModel( true );
 
@@ -3165,6 +3177,9 @@ void CTempEnts::MuzzleFlash_Pistol_Player( ClientEntityHandle_t hEntity, int att
 {
 	VPROF_BUDGET( "MuzzleFlash_Pistol_Player", VPROF_BUDGETGROUP_PARTICLE_RENDERING );
 	CSmartPtr<CSimpleEmitter> pSimple = CSimpleEmitter::Create( "MuzzleFlash_Pistol_Player" );
+#ifdef GE_DLL
+	pSimple->GetBinding().SetOwnerEntity( hEntity );
+#endif
 	pSimple->SetDrawBeforeViewModel( true );
 
 	CacheMuzzleFlashes();

@@ -10,6 +10,8 @@
 #include "cbase.h"
 #include "filesystem.h"
 #include "KeyValues.h"
+#include "ge_hl2dm_import.h"
+#include "ge_hl2weapons.h"
 #include "script_parser.h"
 #include "ge_splitscreen_match.h"
 #include "ge_splitscreen_shared.h"
@@ -48,11 +50,42 @@ static const GESSGameMode_t s_KnownModes[] =
 	{ "TournamentDM",		"Tournament Deathmatch (teams)",	GESS_TEAMS_ALWAYS, false },
 };
 
+// The weapon sets the Split Screen menu offers: the N64 GoldenEye's multiplayer weapon
+// options, in its order, each with the GoldenEye: Source set that matches it (name as
+// on the N64). Every other set in scripts/loadouts stays in the game's files, so online
+// servers' rotation still has them; the menu just doesn't list them, and "Random" in a
+// split screen match only picks from these (ge_ss_randomsets).
+struct GESSN64Set_t
+{
+	const char *ident;	// The set in scripts/loadouts/weapon_sets_*.txt
+	const char *name;	// The N64's name for it
+};
+static const GESSN64Set_t s_N64Sets[] =
+{
+	{ "slappers",			"Slappers Only" },
+	{ "pistols",			"Pistols" },
+	{ "throwing_knives",	"Throwing Knives" },
+	{ "knife_arena",		"Hunting Knives" },
+	{ "automatics",			"Automatics" },
+	{ "power_weapons",		"Power Weapons" },
+	{ "sniper_rifles",		"Sniper Rifles" },
+	{ "grenades",			"Grenades" },
+	{ "remote_mines",		"Remote Mines" },
+	{ "grenade_launchers",	"Grenade Launchers" },
+	{ "timed_mines",		"Timed Mines" },
+	{ "proximity_mines",	"Proximity Mines" },
+	{ "rockets",			"Rockets" },
+	{ "lasers",				"Lasers" },
+	{ "golden_guns",		"Golden Gun" },
+};
+
 // The Cheats page (see GESSCheatDef_t). Add new cheats at the end.
 const GESSCheatDef_t g_GESSCheats[GESS_NUM_CHEATS] =
 {
 	{ "bighead", "Big Head", "Every character's head is drawn twice as big, and its hitbox grows with it.", "ge_cheat_bighead" },
 	{ "paintball", "Paintball", "Shots leave splats of mixed paint colours on walls and props instead of bullet holes.", "ge_cheat_paintball" },
+	{ "laptopgun", "Laptop Gun", "Everyone also spawns with one. RB throws it as a sentry gun; Use on yours takes it back.", "ge_cheat_laptopgun" },
+	{ "lifedisplay", "Health Display", "Everyone always sees a small health and armour display in the corner of their screen.", "ge_cheat_lifedisplay" },
 };
 
 // The Cheats page's Jump height (ge_ss_jumpheight: how many times higher than normal)
@@ -245,6 +278,7 @@ void CGESplitScreenMatch::AddWeaponSet( const char *ident, const char *name, boo
 	GESSWeaponSet_t set;
 	Q_strncpy( set.ident, ident, sizeof( set.ident ) );
 	Q_strncpy( set.name, name, sizeof( set.name ) );
+	set.header = false;
 
 	// A custom set with the same name replaces the default one
 	const int existing = FindWeaponSet( ident );
@@ -265,7 +299,7 @@ int CGESplitScreenMatch::FindWeaponSet( const char *ident ) const
 {
 	for ( int i = 0; i < m_WeaponSets.Count(); i++ )
 	{
-		if ( !Q_stricmp( m_WeaponSets[i].ident, ident ) )
+		if ( !m_WeaponSets[i].header && !Q_stricmp( m_WeaponSets[i].ident, ident ) )
 			return i;
 	}
 	return -1;
@@ -278,13 +312,61 @@ void CGESplitScreenMatch::RefreshWeaponSets()
 	GESSWeaponSet_t random;
 	Q_strncpy( random.ident, GESS_WEAPONSET_RANDOM, sizeof( random.ident ) );
 	Q_strncpy( random.name, "Random (a new set each round)", sizeof( random.name ) );
+	random.header = false;
 	m_WeaponSets.AddToTail( random );
 	m_iDefaultSetsEnd = 1;
 
+	// Every set in the files (as the server reads them)...
 	CGESSWeaponSetParser parser( this );
 	parser.InitParser( "scripts/loadouts/weapon_sets_default.X" );
 	parser.SetHasBeenParsed( false );
 	parser.InitParser( "scripts/loadouts/weapon_sets_custom*.X" );
+
+	// ...then only the N64's, in its order, under their header
+	CUtlVector<GESSWeaponSet_t> found;
+	found.AddVectorToTail( m_WeaponSets );
+	m_WeaponSets.RemoveAll();
+	m_WeaponSets.AddToTail( random );
+
+	GESSWeaponSet_t header;
+	header.ident[0] = '\0';
+	Q_strncpy( header.name, "-- GoldenEye 007 --", sizeof( header.name ) );
+	header.header = true;
+	m_WeaponSets.AddToTail( header );
+
+	for ( int n = 0; n < ARRAYSIZE( s_N64Sets ); n++ )
+	{
+		for ( int i = 1; i < found.Count(); i++ )
+		{
+			if ( Q_stricmp( found[i].ident, s_N64Sets[n].ident ) )
+				continue;
+			GESSWeaponSet_t set = found[i];
+			Q_strncpy( set.name, s_N64Sets[n].name, sizeof( set.name ) );
+			m_WeaponSets.AddToTail( set );
+			break;
+		}
+	}
+
+	// Half-Life 2's, once they're imported (their own file's order); until then, the import
+	if ( GE_HL2WeaponsAvailable() && GEHL2DM_WeaponsImported() )
+	{
+		Q_strncpy( header.name, "-- Half-Life 2 --", sizeof( header.name ) );
+		m_WeaponSets.AddToTail( header );
+		for ( int i = 1; i < found.Count(); i++ )
+		{
+			if ( !Q_strnicmp( found[i].ident, GEHL2DM_WEAPONSET_PREFIX, Q_strlen( GEHL2DM_WEAPONSET_PREFIX ) ) )
+				m_WeaponSets.AddToTail( found[i] );
+		}
+	}
+	else
+	{
+		GESSWeaponSet_t import;
+		Q_strncpy( import.ident, GESS_WEAPONSET_IMPORT, sizeof( import.ident ) );
+		Q_strncpy( import.name, "Import Half-Life 2 weapons...", sizeof( import.name ) );
+		import.header = false;
+		m_WeaponSets.AddToTail( import );
+	}
+	m_iDefaultSetsEnd = m_WeaponSets.Count();
 }
 
 void CGESplitScreenMatch::RefreshMaps( CUtlVector<CUtlString> &maps ) const
@@ -305,6 +387,18 @@ void CGESplitScreenMatch::RefreshMaps( CUtlVector<CUtlString> &maps ) const
 		pFilename = filesystem->FindNext( findHandle );
 	}
 	filesystem->FindClose( findHandle );
+
+	// Maps imported from the player's own Half-Life 2: Deathmatch, after GoldenEye's
+	CUtlVector<CUtlString> hl2dm;
+	GEHL2DM_GetMaps( hl2dm );
+	for ( int i = 0; i < hl2dm.Count(); i++ )
+	{
+		bool bHave = false;
+		for ( int k = 0; k < maps.Count() && !bHave; k++ )
+			bHave = !Q_stricmp( maps[k].Get(), hl2dm[i].Get() );
+		if ( !bHave )
+			maps.AddToTail( hl2dm[i] );
+	}
 }
 
 void CGESplitScreenMatch::Validate()
@@ -321,7 +415,7 @@ void CGESplitScreenMatch::Validate()
 	if ( m_Settings.wincondition != 1 && m_Settings.timelimit < 1 )
 		m_Settings.timelimit = 10;
 
-	if ( m_WeaponSets.Count() > 0 && FindWeaponSet( m_Settings.weaponset ) < 0 )
+	if ( m_WeaponSets.Count() > 0 && ( FindWeaponSet( m_Settings.weaponset ) < 0 || !Q_stricmp( m_Settings.weaponset, GESS_WEAPONSET_IMPORT ) ) )
 		Q_strncpy( m_Settings.weaponset, GESS_WEAPONSET_RANDOM, sizeof( m_Settings.weaponset ) );
 
 	int mode = FindMode( m_Settings.mode );
@@ -370,6 +464,19 @@ void CGESplitScreenMatch::ApplyCvars( bool bMode )
 
 	// Which weapons are on the map (a mode with its own weapons ignores this).
 	// Set again after loading too, in case a map or mode config picked another set.
+	// "Random" only picks among GoldenEye's sets in the menu (the N64's)
+	char randomSets[1024] = "";
+	for ( int i = 0; i < m_WeaponSets.Count(); i++ )
+	{
+		const GESSWeaponSet_t &set = m_WeaponSets[i];
+		if ( set.header || !Q_stricmp( set.ident, GESS_WEAPONSET_RANDOM ) || !Q_stricmp( set.ident, GESS_WEAPONSET_IMPORT )
+			|| !Q_strnicmp( set.ident, GEHL2DM_WEAPONSET_PREFIX, Q_strlen( GEHL2DM_WEAPONSET_PREFIX ) ) )
+			continue;
+		if ( randomSets[0] )
+			Q_strncat( randomSets, ",", sizeof( randomSets ) );
+		Q_strncat( randomSets, set.ident, sizeof( randomSets ) );
+	}
+	engine->ClientCmd_Unrestricted( VarArgs( GESS_RANDOMSETS_CVAR " \"%s\"\n", randomSets ) );
 	engine->ClientCmd_Unrestricted( VarArgs( "ge_weaponset \"%s\"\n", m_Settings.weaponset ) );
 
 	// Teams are what the players picked, not decided by the player count
@@ -464,6 +571,8 @@ void CGESplitScreenMatch::Update()
 			m_bMatchActive = false;
 			m_bPendingApply = false;
 			m_flDisconnectedSince = 0;
+			// Back to the game's own random rotation for anything hosted later
+			engine->ClientCmd_Unrestricted( GESS_RANDOMSETS_CVAR " \"\"\n" );
 		}
 	}
 	if ( !m_bPendingApply || m_flApplyTime <= 0 || gpGlobals->realtime < m_flApplyTime )

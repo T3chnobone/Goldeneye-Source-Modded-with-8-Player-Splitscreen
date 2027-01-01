@@ -62,6 +62,18 @@ class C_GEGameplayEventListener { };
 #define AMMO_ROCKET			"rockets"
 #define AMMO_SHELL			"shells"
 
+// Half-Life 2's ammo, for the HL2 weapons (see ge_hl2weapons.h)
+#define AMMO_HL2_PISTOL			"hl2_pistol"
+#define AMMO_HL2_357			"hl2_357"
+#define AMMO_HL2_SMG1			"hl2_smg1"
+#define AMMO_HL2_SMG1_GRENADE	"hl2_smg1_grenade"
+#define AMMO_HL2_BUCKSHOT		"hl2_buckshot"
+#define AMMO_HL2_AR2			"hl2_ar2"
+#define AMMO_HL2_BOLT			"hl2_bolt"
+#define AMMO_HL2_RPG			"hl2_rpg_round"
+#define AMMO_HL2_GRENADE		"hl2_grenade"
+#define AMMO_HL2_SLAM			"hl2_slam"
+
 // HUD Icons as defined in mod_textures.txt
 #define AMMO_9MM_ICON			"9mm_pickup"
 #define AMMO_RIFLE_ICON			"rifle_pickup"
@@ -105,6 +117,32 @@ const int AMMO_GRENADE_CRATE		=	3;
 const int AMMO_ROCKET_CRATE			=	2;
 const int AMMO_SHELL_CRATE			=	4;
 const int AMMO_MOONRAKER_CRATE		=	0;
+
+// Half-Life 2's ammo (picked up with GoldenEye's nearest icons)
+const int AMMO_HL2_PISTOL_MAX			=	300;
+const int AMMO_HL2_357_MAX				=	60;
+const int AMMO_HL2_SMG1_MAX				=	450;
+const int AMMO_HL2_SMG1_GRENADE_MAX		=	3;
+const int AMMO_HL2_BUCKSHOT_MAX			=	60;
+const int AMMO_HL2_AR2_MAX				=	300;
+const int AMMO_HL2_BOLT_MAX				=	20;
+const int AMMO_HL2_RPG_MAX				=	6;
+const int AMMO_HL2_GRENADE_MAX			=	12;
+const int AMMO_HL2_SLAM_MAX				=	10;
+
+const int AMMO_HL2_PISTOL_CRATE			=	40;
+const int AMMO_HL2_357_CRATE			=	12;
+const int AMMO_HL2_SMG1_CRATE			=	60;		// And one SMG grenade
+const int AMMO_HL2_SMG1_GRENADE_CRATE	=	1;
+const int AMMO_HL2_BUCKSHOT_CRATE		=	16;
+const int AMMO_HL2_AR2_CRATE			=	60;
+const int AMMO_HL2_BOLT_CRATE			=	6;
+const int AMMO_HL2_RPG_CRATE			=	2;
+const int AMMO_HL2_GRENADE_CRATE		=	3;
+const int AMMO_HL2_SLAM_CRATE			=	3;
+
+// Split screen's Laptop Gun cheat: spare 9mm rounds given with the laptop gun on spawn
+const int LAPTOPGUN_SPAWN_AMMO		=	200;
 
 //--------------------------------------------------------------------------------------------------------
 // Weapon IDs for all GoldenEye Game weapons
@@ -162,6 +200,26 @@ typedef enum GES_WEAPONS
 	WEAPON_RANDOM_HITSCAN,		// For weapon spawning system, weighted random hitscan weapon.
 	WEAPON_RANDOM_EXPLOSIVE,	// For weapon spawning system, weighted random explosive weapon.
 	WEAPON_ULTRA_RANDOM,		// For weapon spawning system, unweighted random weapon.
+
+	// Split screen's Laptop Gun cheat (ge_cheat_laptopgun). Last so no other weapon's ID moves,
+	// and above WEAPON_RANDOM_MAX so no spawner or weapon set ever picks it.
+	WEAPON_LAPTOPGUN,
+
+	// Half-Life 2's weapons, imported from the player's own Half-Life 2: Deathmatch (see
+	// ge_hl2weapons.h). Also last, and only in the HL2 weapon sets. Keep these together:
+	// GE_IsHL2Weapon goes by the first and the last one.
+	WEAPON_HL2_CROWBAR,
+	WEAPON_HL2_STUNSTICK,
+	WEAPON_HL2_PHYSCANNON,
+	WEAPON_HL2_PISTOL,
+	WEAPON_HL2_357,
+	WEAPON_HL2_SMG1,
+	WEAPON_HL2_SHOTGUN,
+	WEAPON_HL2_AR2,
+	WEAPON_HL2_CROSSBOW,
+	WEAPON_HL2_RPG,
+	WEAPON_HL2_GRENADE,		// This and the SLAM come in ammo crates only, like GoldenEye's
+	WEAPON_HL2_SLAM,
 
 	WEAPON_MAX,
 } GEWeaponID;
@@ -237,6 +295,23 @@ static const GEWeaponInfo_t GEWeaponInfo[] =
 	{WEAPON_RANDOM_HITSCAN, "weapon_random_hitscan",		AMMO_NONE,		"",				0,		-1	},
 	{WEAPON_RANDOM_EXPLOSIVE, "weapon_random_explosive",	AMMO_NONE,		"",				0,		-1	},
 	{WEAPON_ULTRA_RANDOM,	"weapon_ultra_random",		AMMO_NONE,		"",					0,		-1	},
+
+	// Split screen's Laptop Gun cheat (given on spawn, never spawned in the world)
+	{WEAPON_LAPTOPGUN,	"weapon_laptopgun",			AMMO_9MM,		"Laptop Gun",		0,		4	},
+
+	// Half-Life 2's weapons (only from the HL2 weapon sets)
+	{WEAPON_HL2_CROWBAR,	"weapon_hl2_crowbar",	AMMO_NONE,			"Crowbar",			0,		1	},
+	{WEAPON_HL2_STUNSTICK,	"weapon_hl2_stunstick",	AMMO_NONE,			"Stunstick",		0,		2	},
+	{WEAPON_HL2_PHYSCANNON,	"weapon_hl2_physcannon",AMMO_NONE,			"Gravity Gun",		0,		1	},
+	{WEAPON_HL2_PISTOL,		"weapon_hl2_pistol",	AMMO_HL2_PISTOL,	"9mm Pistol",		0,		2	},
+	{WEAPON_HL2_357,		"weapon_hl2_357",		AMMO_HL2_357,		".357 Magnum",		0,		5	},
+	{WEAPON_HL2_SMG1,		"weapon_hl2_smg1",		AMMO_HL2_SMG1,		"SMG",				0,		4	},
+	{WEAPON_HL2_SHOTGUN,	"weapon_hl2_shotgun",	AMMO_HL2_BUCKSHOT,	"HL2 Shotgun",		0,		5	},
+	{WEAPON_HL2_AR2,		"weapon_hl2_ar2",		AMMO_HL2_AR2,		"Pulse Rifle",		0,		6	},
+	{WEAPON_HL2_CROSSBOW,	"weapon_hl2_crossbow",	AMMO_HL2_BOLT,		"Crossbow",			0,		7	},
+	{WEAPON_HL2_RPG,		"weapon_hl2_rpg",		AMMO_HL2_RPG,		"RPG",				0,		7	},
+	{WEAPON_HL2_GRENADE,	"weapon_hl2_grenade",	AMMO_HL2_GRENADE,	"Frag Grenade",		0,		4	},
+	{WEAPON_HL2_SLAM,		"weapon_hl2_slam",		AMMO_HL2_SLAM,		"SLAM",				0,		6	},
 
 	{WEAPON_MAX,		NULL,						AMMO_NONE,		"",					0,		-1		},
 };

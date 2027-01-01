@@ -189,13 +189,13 @@ void CGECreateServer::OnCommand( const char *command )
 
 						// If we picked "random gameplay" be sure we pick random gameplays from then on.
 						if (!Q_strcmp(kv->GetString("cmd"), "ge_gameplay"))
-							commands.AddToTail("ge_gameplay_mode \"1\""); // Random gameplay selection
+							commands.AddToTail( V_strdup("ge_gameplay_mode \"1\"") ); // Random gameplay selection (heap copy: PurgeAndDeleteElements frees every entry)
 					}
 					else
 					{
 						// If we didn't pick "random gameplay" be sure we stick with our original one.
 						if (!Q_strcmp(kv->GetString("cmd"), "ge_gameplay"))
-							commands.AddToTail("ge_gameplay_mode \"0\""); // Random gameplay selection
+							commands.AddToTail( V_strdup("ge_gameplay_mode \"0\"") ); // Random gameplay selection (heap copy: PurgeAndDeleteElements frees every entry)
 					}
 
 					Q_snprintf( cmd, 128, "%s \"%s\"", kv->GetString("cmd"), cmd_value );

@@ -23,6 +23,32 @@ FileWeaponInfo_t* CreateWeaponInfo()
 
 CGEWeaponInfo::CGEWeaponInfo()
 {
+	// Safe numbers for a weapon whose script couldn't be read (a Half-Life 2 weapon that
+	// wasn't imported here): Parse sets every one of them otherwise
+	m_iDamage = 0;
+	m_iDamageCap = 320;
+	m_iAmmoIcon = -1;
+	m_flFireDelay = 0.0f;
+	m_flDamageRadius = 0.0f;
+	m_flRateOfFire = 1.0f;
+	m_flClickRateOfFire = 0.21f;
+	m_flAccurateRateOfFire = 1.0f;
+	m_flAccurateShots = 6;
+	m_vecSpread.Init();
+	m_vecMaxSpread.Init();
+	m_iZoomOffset = 0;
+	m_flMaxPenetration = 0.0f;
+	m_iTracerFreq = 2;
+	m_flGaussFactor = 2;
+	m_flGaussPenalty = 1;
+	m_flAimBonus = 0.0f;
+	m_flJumpPenalty = 1.0f;
+	m_flMinNPCRange = 24.0f;
+	m_flMaxNPCRange = 2000.0f;
+	HitBoxDamage.NotSet();
+	Kick.NotSet();
+	m_szAnimExtension[0] = '\0';
+	m_szSpecialAttributes[0] = '\0';
 }
 
 void CGEWeaponInfo::Parse( KeyValues *pKeyValuesData, const char *szWeaponName )

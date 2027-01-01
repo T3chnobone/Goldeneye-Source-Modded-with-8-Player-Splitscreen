@@ -17,6 +17,9 @@
 #include "vprof.h"
 #include "icommandline.h"
 #include "sourcevr/isourcevirtualreality.h"
+#ifdef GE_DLL
+#include "ge_splitscreen_client.h"
+#endif
 
 static void PixelvisDrawChanged( IConVar *pPixelvisVar, const char *pOld, float flOldValue );
 
@@ -562,6 +565,24 @@ void CPixelVisibilitySystem::LevelShutdownPostEntity()
 	m_freeSetsList = m_setList.InvalidIndex();
 }
 
+// Split screen: every player's view is drawn as VIEW_MAIN, so they all shared one
+// occlusion query per light. Each view issued it again and every view read the
+// result of the last one drawn, so glows and light sprites behind walls showed in
+// the other players' views. Each split screen player gets their own queries.
+static int PixelVisQueryViewID()
+{
+	int viewID = CurrentViewID();
+#ifdef GE_DLL
+	if ( viewID >= 0 && GESS_IsSplitActive() )
+	{
+		int slot = GESplitScreenClient()->GetRenderSlot();
+		if ( slot > 0 )
+			viewID += slot * VIEW_ID_COUNT;
+	}
+#endif
+	return viewID;
+}
+
 float CPixelVisibilitySystem::GetFractionVisible( const pixelvis_queryparams_t &params, pixelvis_handle_t *queryHandle )
 {
 	if ( !m_hwCanTestGlows || building_cubemaps.GetBool() )
@@ -573,7 +594,7 @@ float CPixelVisibilitySystem::GetFractionVisible( const pixelvis_queryparams_t &
 
 	CPixelVisSet *pSet = FindOrCreatePixelVisSet( params, queryHandle );
 	Assert( pSet );
-	unsigned short node = FindOrCreateQueryForView( pSet, CurrentViewID() );
+	unsigned short node = FindOrCreateQueryForView( pSet, PixelVisQueryViewID() );
 	m_queryList[node].m_origin = params.position;
 	float fraction = m_queryList[node].GetFractionVisible( pSet->fadeTimeInv );
 	pSet->MarkActive();
@@ -601,7 +622,7 @@ void CPixelVisibilitySystem::EndView()
 		while( node != m_setList.InvalidIndex() )
 		{
 			CPixelVisSet *pSet = &m_setList[node];
-			unsigned short queryNode = FindQueryForView( pSet, CurrentViewID() );
+			unsigned short queryNode = FindQueryForView( pSet, PixelVisQueryViewID() );
 			if ( queryNode != m_queryList.InvalidIndex() )
 			{
 				m_queryList[queryNode].IssueCountingQuery( pRenderContext, pSet->proxySize, pSet->proxyAspect, pProxy, pSet->sizeIsScreenSpace );
@@ -616,7 +637,7 @@ void CPixelVisibilitySystem::EndView()
 		while( node != m_setList.InvalidIndex() )
 		{
 			CPixelVisSet *pSet = &m_setList[node];
-			unsigned short queryNode = FindQueryForView( pSet, CurrentViewID() );
+			unsigned short queryNode = FindQueryForView( pSet, PixelVisQueryViewID() );
 			if ( queryNode != m_queryList.InvalidIndex() )
 			{
 				m_queryList[queryNode].IssueQuery( pRenderContext, pSet->proxySize, pSet->proxyAspect, pProxy, pSet->sizeIsScreenSpace );

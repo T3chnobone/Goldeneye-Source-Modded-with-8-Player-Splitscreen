@@ -129,6 +129,10 @@ private:
 	const char *PaintCalibrate( int slot, const GESSViewport_t &area );
 	// A row's highlight, and a slider (filled to frac) with its value at the right
 	void PaintMenuRowBack( int x, int y, int w, int h, bool bSel );
+	// A START menu button: selected dark gold with a gold outline, else a grey outline
+	void PaintMenuButton( int slot, int x, int y, int w, int h, const char *label, bool bSel, bool bEnabled, int hit, int arg );
+	// The Scores page: Play / Pause game, this player's rank and the placings
+	const char *PaintScoresPage( int slot, const GESSViewport_t &area );
 	void PaintSlider( int slot, int row, int x, int y, int w, int h, float frac, const char *value, bool bSel );
 	void PaintLogo( const GESSViewport_t &vp );
 	void PaintJoinHint( const GESSViewport_t &vp, const char *line1, const char *line2 );
@@ -266,6 +270,7 @@ int CGESplitScreenHud::TextWide( HFont font, const char *text )
 	return tw;
 }
 
+ConVar ges_ss_hud_lifedisplay_size( "ges_ss_hud_lifedisplay_size", "0.16", FCVAR_ARCHIVE, "Split screen Health Display cheat: the small health and armour dials' height, as a share of each player's view." );
 ConVar ges_ss_hud_bars_hit( "ges_ss_hud_bars_hit", "1", FCVAR_ARCHIVE, "Split screen: 1 shows a player's health and armour only for a few seconds when they're hit, healed or spawn (like the single player game). 0 always shows them." );
 ConVar ges_ss_hud_bars_time( "ges_ss_hud_bars_time", "2.8", FCVAR_ARCHIVE, "Split screen: seconds the health and armour stay on screen after a hit, including the last second where they fade out (the normal game: 1.8 + 1)." );
 
@@ -397,8 +402,9 @@ void CGESplitScreenHud::Paint()
 		// One small hint for everyone else
 		if ( pSS->HasSparePad() )
 		{
+			char szHint[128];
 			DrawText( m_hFontSmall, w / 2, h * 3 / 4, Color( 255, 255, 255, 180 ),
-				"Press START on another controller to join split screen", true );
+				GESS_AnyPadPrompt( "Press START on another controller to join split screen", szHint, sizeof( szHint ) ), true );
 		}
 		return;
 	}
@@ -492,7 +498,8 @@ void CGESplitScreenHud::PaintPregameSlot( int slot, const GESSViewport_t &vp )
 		Q_snprintf( line, sizeof( line ), "%s - ready%s", pSS->GetSlotName( slot ),
 			bTeams ? ( team == TEAM_JANUS ? " (Janus)" : ( team == TEAM_MI6 ? " (MI6)" : "" ) ) : "" );
 		DrawText( m_hFontLarge, cx, y, Color( 120, 220, 120, 255 ), line, true );
-		DrawText( m_hFontSmall, cx, y + tallL + 4, Color( 255, 255, 255, 220 ), slot > 0 ? "LB / RB: change profile    B: leave" : "LB / RB: change profile", true );
+		char szHint[64];
+		DrawText( m_hFontSmall, cx, y + tallL + 4, Color( 255, 255, 255, 220 ), GESS_SlotPadPrompt( slot > 0 ? "B: leave" : "START: start the match", slot, szHint, sizeof( szHint ) ), true );
 		return;
 	}
 
@@ -516,9 +523,10 @@ void CGESplitScreenHud::PaintPregameSlot( int slot, const GESSViewport_t &vp )
 	if ( pSS->GetPregameStage() == CGESplitScreenClient::GESS_PREGAME_CLAIM )
 	{
 		DrawText( m_hFontLarge, cx, vp.y + vp.h / 2 - tallL - tallS, Color( 230, 200, 80, 255 ), title, true );
-		DrawText( m_hFontSmall, cx, vp.y + vp.h / 2 + 2, Color( 255, 255, 255, 230 ), "Press the RIGHT TRIGGER to take this screen", true );
+		char szHint[96];
+		DrawText( m_hFontSmall, cx, vp.y + vp.h / 2 + 2, Color( 255, 255, 255, 230 ), GESS_AnyPadPrompt( "Press the RIGHT TRIGGER to take this screen", szHint, sizeof( szHint ) ), true );
 		if ( slot == 0 )
-			DrawText( m_hFontSmall, cx, vp.y + vp.h / 2 + tallS + 8, Color( 200, 200, 200, 200 ), "(player 1's controller)", true );
+			DrawText( m_hFontSmall, cx, vp.y + vp.h / 2 + tallS + 8, Color( 200, 200, 200, 200 ), "(any controller)", true );
 		return;
 	}
 
@@ -553,6 +561,8 @@ void CGESplitScreenHud::PaintPregameHelp( int w, int h )
 	const char *text = GESplitScreenClient()->IsPregameJoined( 0 ) ?
 		"Waiting for everyone to join - player 1: START begins with the players who are in" :
 		"Waiting for the players to take their screens";
+	char szText[128];
+	text = GESS_SlotPadPrompt( text, 0, szText, sizeof( szText ) );
 	const int tall = surface()->GetFontTall( m_hFontSmall );
 	const int tw = TextWide( m_hFontSmall, text );
 	surface()->DrawSetColor( Color( 0, 0, 0, 200 ) );
@@ -672,8 +682,9 @@ static const wchar_t *GESS_Localize( const char *token, const wchar_t *fallback 
 // profile name for them here.
 static const char *GESS_DisplayName( int entindex, const char *serverName )
 {
-	if ( entindex == engine->GetLocalPlayer() && GESplitScreenClient() )
-		return GESplitScreenClient()->GetSlotName( 0 );
+	const char *pszHostName = ( entindex == engine->GetLocalPlayer() && GESplitScreenClient() ) ? GESplitScreenClient()->GetHostDisplayName() : NULL;
+	if ( pszHostName )
+		return pszHostName;
 	return serverName ? serverName : "";
 }
 
@@ -1100,7 +1111,12 @@ void CGESplitScreenHud::PaintSlot( int slot, const GESSViewport_t &vp )
 	{
 		const int pad = pSS->GetSlotPad( slot );
 		const bool bPad = ( pad >= 0 && GESSGamepads()->GetPad( pad ).connected ) || pSS->HasSparePad();
-		PaintJoinHint( vp, title, bPad ? "Press START to join" : "Connect a controller to join" );
+		char szHint[64];
+		if ( pad >= 0 )
+			GESS_SlotPadPrompt( "Press START to join", slot, szHint, sizeof( szHint ) );
+		else
+			GESS_AnyPadPrompt( "Press START to join", szHint, sizeof( szHint ) );
+		PaintJoinHint( vp, title, bPad ? szHint : "Connect a controller to join" );
 		return;
 	}
 
@@ -1117,6 +1133,17 @@ void CGESplitScreenHud::PaintSlot( int slot, const GESSViewport_t &vp )
 
 	if ( pSS->GetSlotMenu( slot ) != GESS_MENU_NONE )
 		PaintMenu( slot, vp );
+	else if ( pSS->IsMatchPaused() && pSS->GetSlotState( slot ) != GESS_SLOT_EMPTY )
+	{
+		// Paused from someone's START menu: say so in every other view
+		const int tallL = surface()->GetFontTall( m_hFontLarge ), tallS = surface()->GetFontTall( m_hFontSmall );
+		const int cy = vp.y + vp.h / 3;
+		surface()->DrawSetColor( Color( 10, 10, 10, 200 ) );
+		surface()->DrawFilledRect( vp.x, cy - 6, vp.x + vp.w, cy + tallL + tallS + 10 );
+		DrawText( m_hFontLarge, vp.x + vp.w / 2, cy, Color( 230, 200, 80, 255 ), "GAME PAUSED", true );
+		char szHint[96];
+		DrawText( m_hFontSmall, vp.x + vp.w / 2, cy + tallL + 2, Color( 230, 200, 80, 200 ), GESS_SlotPadPrompt( "START: menu (Resume game)", slot, szHint, sizeof( szHint ) ), true );
+	}
 }
 
 void CGESplitScreenHud::PaintPlayerHud( int slot, C_BasePlayer *pPlayer, const GESSViewport_t &vp )
@@ -1171,7 +1198,13 @@ void CGESplitScreenHud::PaintPlayerHud( int slot, C_BasePlayer *pPlayer, const G
 		static ConVarRef ge_respawndelay( "ge_respawndelay" );
 		const float flDelay = Max( GESS_MIN_PROMPT_DELAY, ge_respawndelay.IsValid() ? ge_respawndelay.GetFloat() : 0.0f );
 		if ( gpGlobals->curtime - flDiedAt >= flDelay )
-			DrawText( m_hFontLarge, vp.x + vp.w / 2, vp.y + vp.h / 2, Color( 255, 80, 80, 230 ), "Press FIRE to respawn", true );
+		{
+			// FIRE is the right trigger on a controller: name it as theirs is marked
+			char szRespawn[64];
+			const bool bPad = GESplitScreenClient()->GetSlotPad( slot ) >= 0;
+			DrawText( m_hFontLarge, vp.x + vp.w / 2, vp.y + vp.h / 2, Color( 255, 80, 80, 230 ),
+				bPad ? GESS_SlotPadPrompt( "Press RT to respawn", slot, szRespawn, sizeof( szRespawn ) ) : "Press FIRE to respawn", true );
+		}
 		return;
 	}
 	s_flDiedAt[slot] = -1;
@@ -1202,6 +1235,23 @@ void CGESplitScreenHud::PaintPlayerHud( int slot, C_BasePlayer *pPlayer, const G
 	// (the leaderboard draws them itself, larger and wrapped around it)
 	if ( barAlpha > 0.0f && pGE && !( pSS->GetSlotMenu( slot ) == GESS_MENU_PAUSE && pSS->GetSlotMenuSelection( slot ) == GESS_GAMEPAGE_LEADERBOARD ) )
 		PaintLifeDials( pGE, vp, barAlpha );
+
+	// Health Display cheat (ge_cheat_lifedisplay, the Split Screen menu's Cheats page): a
+	// small copy of the leaderboard's dials always on screen in the bottom left corner
+	static ConVarRef ge_cheat_lifedisplay( "ge_cheat_lifedisplay" );
+	if ( pGE && ge_cheat_lifedisplay.IsValid() && ge_cheat_lifedisplay.GetBool()
+		&& !( pSS->GetSlotMenu( slot ) == GESS_MENU_PAUSE && pSS->GetSlotMenuSelection( slot ) == GESS_GAMEPAGE_LEADERBOARD ) )
+	{
+		// The dials wrap a narrow empty box, so they sit close together like ( )
+		GESSViewport_t box;
+		box.h = Max( 16, (int)( Min( vp.h, (int)( vp.w * 9 / 16 ) ) * ges_ss_hud_lifedisplay_size.GetFloat() ) );
+		box.w = Max( 2, box.h / 6 );
+		const int dialW = (int)( GESS_DIAL_W * box.h * GESS_BOARD_DIAL_TALL / GESS_DIAL_H );
+		const int margin = Max( 4, vp.h / 30 );
+		box.x = vp.x + margin + dialW;
+		box.y = vp.y + vp.h - margin - (int)( box.h * GESS_BOARD_DIAL_TALL ) + (int)( box.h * ( GESS_BOARD_DIAL_TALL - 1.0f ) / 2 );
+		PaintLifeDials( pGE, vp, 1.0f, &box );
+	}
 
 	// GoldenEye's radar, centred on this player (ge_hudradar.cpp), when the match allows it
 	// (not under the leaderboard)
@@ -1368,62 +1418,174 @@ void GESS_UpdateMenuMouse( bool bWant )
 		s_MenuHits.RemoveAll();
 }
 
-// START during a match: leaderboard, swap team, exit / commit suicide (left / right)
+// The START menu's colours: the Split Screen menu's yellow on a dark box
+#define GESS_GM_GOLD		Color( 230, 200, 80, 255 )
+#define GESS_GM_HELP		"LB/RB: page   D-pad: choose   A: select   B: back"
+
+void CGESplitScreenHud::PaintMenuButton( int slot, int x, int y, int w, int h, const char *label, bool bSel, bool bEnabled, int hit, int arg )
+{
+	if ( bSel )
+	{
+		surface()->DrawSetColor( Color( 120, 98, 30, 255 ) );
+		surface()->DrawFilledRect( x, y, x + w, y + h );
+		surface()->DrawSetColor( GESS_GM_GOLD );
+	}
+	else
+	{
+		surface()->DrawSetColor( Color( 110, 110, 110, 255 ) );
+	}
+	surface()->DrawOutlinedRect( x, y, x + w, y + h );
+	const HFont font = surface()->GetFontTall( m_hFontLarge ) + 4 <= h && TextWide( m_hFontLarge, label ) + 8 <= w ? m_hFontLarge : m_hFontSmall;
+	DrawText( font, x + w / 2, y + ( h - surface()->GetFontTall( font ) ) / 2, bEnabled ? Color( 255, 255, 255, 255 ) : Color( 130, 130, 130, 255 ), label, true );
+	GESS_AddMenuHit( slot, x, y, x + w, y + h, hit, arg );
+}
+
+// 1st, 2nd, 3rd, 4th ... 11th, 12th, 13th, 21st
+static const char *GESS_Ordinal( int n )
+{
+	static char s_sz[16];
+	const int t = n % 100;
+	const char *suf = ( t >= 11 && t <= 13 ) ? "th" : ( n % 10 == 1 ? "st" : ( n % 10 == 2 ? "nd" : ( n % 10 == 3 ? "rd" : "th" ) ) );
+	Q_snprintf( s_sz, sizeof( s_sz ), "%d%s", n, suf );
+	return s_sz;
+}
+
+const char *CGESplitScreenHud::PaintScoresPage( int slot, const GESSViewport_t &area )
+{
+	CGESplitScreenClient *pSS = GESplitScreenClient();
+	const int tallL = surface()->GetFontTall( m_hFontLarge );
+	const int tallS = surface()->GetFontTall( m_hFontSmall );
+	const int cx = area.x + area.w / 2;
+	const bool bPaused = pSS->IsMatchPaused();
+	int y = area.y + 4;
+
+	// Play | Pause game, side by side
+	const int sel = pSS->GetSlotMenuSub( slot );
+	const int gap = Max( 6, area.w / 30 );
+	const int bw = Min( ( area.w - gap ) / 2, Max( TextWide( m_hFontLarge, "Resume game" ) + 24, area.w / 3 ) );
+	const int bh = tallL + 10;
+	PaintMenuButton( slot, cx - gap / 2 - bw, y, bw, bh, "Play", sel == GESS_SCOREBTN_PLAY, true, GESS_MENUHIT_BUTTON, GESS_SCOREBTN_PLAY );
+	PaintMenuButton( slot, cx + gap / 2, y, bw, bh, bPaused ? "Resume game" : "Pause game", sel == GESS_SCOREBTN_PAUSE, true, GESS_MENUHIT_BUTTON, GESS_SCOREBTN_PAUSE );
+	y += bh + 6;
+
+	if ( bPaused )
+	{
+		DrawText( m_hFontLarge, cx, y, GESS_GM_GOLD, "GAME PAUSED", true );
+		y += tallL + 4;
+	}
+
+	// The placings: score (or time) down, deaths up, as GoldenEye's scoreboard sorts them
+	C_GEPlayerResource *pRes = GEPlayerRes();
+	if ( !pRes || !GEMPRules() )
+		return GESS_GM_HELP;
+	C_BasePlayer *pViewer = pSS->GetSlotPlayer( slot );
+	const int viewer = pViewer ? pViewer->entindex() : -1;
+	CUtlVector<GESSBoardRow_t> rows;
+	for ( int i = 1; i <= gpGlobals->maxClients; i++ )
+	{
+		if ( !pRes->IsConnected( i ) || pRes->GetTeam( i ) == TEAM_SPECTATOR )
+			continue;
+		GESSBoardRow_t row;
+		row.index = i;
+		row.team = pRes->GetTeam( i );
+		row.deaths = pRes->GetDeaths( i );
+		row.score = pRes->GetPlayerScore( i );
+		if ( GEMPRules()->GetScoreboardMode() )
+			Q_snprintf( row.scoreText, sizeof( row.scoreText ), "%d:%02d", row.score / 60, row.score % 60 );
+		else
+			Q_snprintf( row.scoreText, sizeof( row.scoreText ), "%d", row.score );
+		rows.AddToTail( row );
+	}
+	rows.Sort( GESS_BoardSort );
+
+	// Equal scores share a place
+	CUtlVector<int> places;
+	int myPlace = 0;
+	for ( int r = 0; r < rows.Count(); r++ )
+	{
+		places.AddToTail( ( r > 0 && rows[r].score == rows[r - 1].score ) ? places[r - 1] : r + 1 );
+		if ( rows[r].index == viewer )
+			myPlace = places[r];
+	}
+
+	char line[64];
+	Q_snprintf( line, sizeof( line ), "Rank: %s", myPlace > 0 ? GESS_Ordinal( myPlace ) : "-" );
+	DrawText( m_hFontLarge, cx, y, GESS_GM_GOLD, line, true );
+	y += tallL + 6;
+
+	// Place, name, score; this player's row highlighted. Large rows when they all fit.
+	const int listW = Min( area.w, Max( area.w * 3 / 4, TextWide( m_hFontLarge, "00th  WWWWWWWWWWWW  000" ) ) );
+	const int lx = cx - listW / 2, rx = cx + listW / 2;
+	const HFont font = rows.Count() * ( tallL + 4 ) <= area.y + area.h - y ? m_hFontLarge : m_hFontSmall;
+	const int tall = surface()->GetFontTall( font ), rowH = tall + 4;
+	const int placeW = TextWide( font, "00th" ) + 10;
+	for ( int r = 0; r < rows.Count() && y + rowH <= area.y + area.h; r++, y += rowH )
+	{
+		const bool bMe = rows[r].index == viewer;
+		if ( bMe )
+		{
+			surface()->DrawSetColor( Color( 120, 98, 30, 255 ) );
+			surface()->DrawFilledRect( lx, y, rx, y + rowH - 1 );
+			surface()->DrawSetColor( GESS_GM_GOLD );
+			surface()->DrawOutlinedRect( lx, y, rx, y + rowH - 1 );
+		}
+		const Color col = bMe ? Color( 255, 255, 255, 255 ) : GESS_GM_GOLD;
+		DrawText( font, lx + 6, y + 2, col, GESS_Ordinal( places[r] ) );
+		const char *name = pRes->GetPlayerName( rows[r].index );
+		char szName[40];
+		Q_strncpy( szName, name ? name : "", sizeof( szName ) );
+		const int scoreW = TextWide( font, rows[r].scoreText );
+		// Shorten a name that would run into the score
+		while ( szName[0] && TextWide( font, szName ) > rx - lx - placeW - scoreW - 18 )
+			szName[Q_strlen( szName ) - 1] = 0;
+		DrawText( font, lx + 6 + placeW, y + 2, col, szName );
+		DrawText( font, rx - 6 - scoreW, y + 2, col, rows[r].scoreText );
+	}
+	(void) tallS;
+	return GESS_GM_HELP;
+}
+
+// START during a match: Scores, swap team, controller, exit / commit suicide
+// (d-pad left / right). Every page is a dark box with a thin gold outline, the
+// page's name between < > on top and the help line underneath.
 void CGESplitScreenHud::PaintGameMenu( int slot, const GESSViewport_t &vp )
 {
 	CGESplitScreenClient *pSS = GESplitScreenClient();
 	const int page = pSS->GetSlotMenuSelection( slot );
 	const int tallL = surface()->GetFontTall( m_hFontLarge );
 	const int tallS = surface()->GetFontTall( m_hFontSmall );
-	const bool bMouse = slot == 0 && pSS->WantsMenuMouse();
 	if ( slot == 0 )
 		s_MenuHits.RemoveAll();
 
-	// Dark background (no border) with the page name and arrows on top, help underneath
 	const int inset = Max( 6, vp.h / 30 );
 	GESSViewport_t box = { vp.x + inset, vp.y + inset, vp.w - inset * 2, vp.h - inset * 2 };
-	// The leaderboard is GoldenEye's scoreboard over the game, as when holding TAB
-	const bool bBoard = page == GESS_GAMEPAGE_LEADERBOARD;
-	if ( !bBoard )
-	{
-		surface()->DrawSetColor( Color( 10, 10, 10, 225 ) );
-		surface()->DrawFilledRect( box.x, box.y, box.x + box.w, box.y + box.h );
-	}
+	surface()->DrawSetColor( Color( 10, 10, 10, 220 ) );
+	surface()->DrawFilledRect( box.x, box.y, box.x + box.w, box.y + box.h );
+	surface()->DrawSetColor( GESS_GM_GOLD );
+	surface()->DrawOutlinedRect( box.x, box.y, box.x + box.w, box.y + box.h );
 
-	static const char *s_pszPages[GESS_GAMEPAGE_COUNT] = { "Leaderboard", "Swap team", "Controller", "Exit game" };
+	static const char *s_pszPages[GESS_GAMEPAGE_COUNT] = { "Scores", "Swap team", "Controller", "Exit game" };
 	const int cx = box.x + box.w / 2;
 	int y = box.y + 6;
 
-	// The leaderboard has no title (it sat on the round timer); with the mouse, < and >
-	// halfway down its sides change page
-	if ( bBoard && bMouse )
-	{
-		const int ay = vp.y + vp.h / 2 - tallL / 2, aw = TextWide( m_hFontLarge, ">" );
-		DrawText( m_hFontLarge, vp.x + 8, ay, Color( 230, 200, 80, 220 ), "<" );
-		DrawText( m_hFontLarge, vp.x + vp.w - 8 - aw, ay, Color( 230, 200, 80, 220 ), ">" );
-		GESS_AddMenuHit( slot, vp.x, ay - tallL, vp.x + 16 + aw * 2, ay + tallL * 2, GESS_MENUHIT_PREV );
-		GESS_AddMenuHit( slot, vp.x + vp.w - 16 - aw * 2, ay - tallL, vp.x + vp.w, ay + tallL * 2, GESS_MENUHIT_NEXT );
-	}
-
-	// The page name, arrows and page dots on the other pages (Calibrate Sticks: its own
-	// title, no arrows: it's left with Done / Back)
+	// "< Title >" (Calibrate Sticks: its own title, no arrows: it's left with Done / Back)
 	const bool bCal = page == GESS_GAMEPAGE_CONTROLLER && pSS->IsSlotCalibrateOpen( slot );
-	if ( !bBoard )
+	DrawText( m_hFontLarge, cx, y, GESS_GM_GOLD, bCal ? "Calibrate Sticks" : s_pszPages[clamp( page, 0, GESS_GAMEPAGE_COUNT - 1 )], true );
+	if ( !bCal )
 	{
-		DrawText( m_hFontLarge, cx, y, Color( 230, 200, 80, 255 ), bCal ? "Calibrate Sticks" : s_pszPages[clamp( page, 0, GESS_GAMEPAGE_COUNT - 1 )], true );
-		if ( !bCal )
-		{
-			const int aw = TextWide( m_hFontLarge, ">" );
-			// On the Controller page, the title row is highlighted while left / right change page
-			const bool bTitleSel = page == GESS_GAMEPAGE_CONTROLLER && pSS->GetSlotCtrlRow( slot ) == GESS_CTRLROW_PAGE;
-			const int a = bTitleSel || page != GESS_GAMEPAGE_CONTROLLER ? 200 : 90;
-			DrawText( m_hFontLarge, box.x + 12, y, Color( 230, 200, 80, a ), "<" );
-			DrawText( m_hFontLarge, box.x + box.w - 12 - aw, y, Color( 230, 200, 80, a ), ">" );
-			GESS_AddMenuHit( slot, box.x, y - 4, box.x + 24 + aw * 2, y + tallL + 4, GESS_MENUHIT_PREV );
-			GESS_AddMenuHit( slot, box.x + box.w - 24 - aw * 2, y - 4, box.x + box.w, y + tallL + 4, GESS_MENUHIT_NEXT );
-		}
-		y += tallL + 2;
+		const int aw = TextWide( m_hFontLarge, ">" );
+		// On the Controller page, the title row is bright while left / right change page
+		const bool bTitleSel = page != GESS_GAMEPAGE_CONTROLLER || pSS->GetSlotCtrlRow( slot ) == GESS_CTRLROW_PAGE;
+		const Color colArrow( 230, 200, 80, bTitleSel ? 255 : 90 );
+		DrawText( m_hFontLarge, box.x + 12, y, colArrow, "<" );
+		DrawText( m_hFontLarge, box.x + box.w - 12 - aw, y, colArrow, ">" );
+		GESS_AddMenuHit( slot, box.x, y - 4, box.x + 24 + aw * 2, y + tallL + 4, GESS_MENUHIT_PREV );
+		GESS_AddMenuHit( slot, box.x + box.w - 24 - aw * 2, y - 4, box.x + box.w, y + tallL + 4, GESS_MENUHIT_NEXT );
+	}
+	y += tallL + 2;
 
+	// Page dots
+	{
 		int numPages = 0;
 		for ( int p = 0; p < GESS_GAMEPAGE_COUNT; p++ )
 			numPages += pSS->IsGameMenuPageAvailable( p ) ? 1 : 0;
@@ -1433,7 +1595,7 @@ void CGESplitScreenHud::PaintGameMenu( int slot, const GESSViewport_t &vp )
 		{
 			if ( !pSS->IsGameMenuPageAvailable( p ) )
 				continue;
-			surface()->DrawSetColor( p == page ? Color( 230, 200, 80, 255 ) : Color( 110, 110, 110, 255 ) );
+			surface()->DrawSetColor( p == page ? GESS_GM_GOLD : Color( 110, 110, 110, 255 ) );
 			surface()->DrawFilledRect( dx, y, dx + dot, y + dot );
 			dx += dotGap;
 		}
@@ -1442,36 +1604,13 @@ void CGESplitScreenHud::PaintGameMenu( int slot, const GESSViewport_t &vp )
 
 	const int helpY = box.y + box.h - tallS - 6;
 	GESSViewport_t content = { box.x + 8, y, box.w - 16, helpY - y - 6 };
-	const char *help = "Left / Right: more    START / B: close";
+	const char *help = GESS_GM_HELP;
 
 	switch ( page )
 	{
 	case GESS_GAMEPAGE_LEADERBOARD:
-	{
-		// The player's own row is highlighted, as in the normal game
-		C_BasePlayer *pViewer = pSS->GetSlotPlayer( slot );
-		// Centred in the view and as big as it allows under the round timer and above
-		// the help line (the radar is hidden meanwhile), so it can be read from the sofa
-		// even in a quarter of the screen. The health and armour dials wrap around its
-		// sides, so it leaves room for them: its half width, the gap and a dial must fit
-		// in half the view.
-		const int top = vp.y + Max( 4, vp.h / 40 ) + tallL + 4;
-		const int bottom = helpY - 4;
-		const int margin = Max( 4, vp.w / 60 );
-		const int vcx = vp.x + vp.w / 2, vcy = vp.y + vp.h / 2;
-		const int halfH = Max( 10, Min( vcy - top, bottom - vcy ) );
-		const float dialW = GESS_DIAL_W * GESS_BOARD_VIS_H * GESS_BOARD_DIAL_TALL / GESS_DIAL_H;
-		const float halfUnits = GESS_BOARD_VIS_W / 2 + GESS_BOARD_DIAL_GAP + dialW;
-		const float bs = Min( ( vp.w / 2 - margin ) / halfUnits, ( halfH * 2 ) / GESS_BOARD_VIS_H );
-		const int bw = (int)( GESS_BOARD_VIS_W * bs ), bh = (int)( GESS_BOARD_VIS_H * bs );
-		GESSViewport_t board = { vcx - bw / 2, vcy - bh / 2, bw, bh };
-
-		C_GEPlayer *pGEViewer = ToGEPlayer( pViewer );
-		if ( pGEViewer && pGEViewer->IsAlive() && !pGEViewer->IsObserver() && pGEViewer->GetTeamNumber() != TEAM_SPECTATOR )
-			PaintLifeDials( pGEViewer, vp, 1.0f, &board );
-		PaintScoreboard( board, pViewer ? pViewer->entindex() : -1 );
+		help = PaintScoresPage( slot, content );
 		break;
-	}
 
 	case GESS_GAMEPAGE_TEAM:
 	{
@@ -1481,11 +1620,11 @@ void CGESplitScreenHud::PaintGameMenu( int slot, const GESSViewport_t &vp )
 		const int midY = content.y + content.h / 2;
 		char line[96];
 		Q_snprintf( line, sizeof( line ), "You are on %s", bMI6 ? "MI6" : "Janus" );
-		DrawText( m_hFontLarge, cx, midY - tallL - tallS, bMI6 ? Color( 120, 170, 255, 255 ) : Color( 255, 110, 110, 255 ), line, true );
-		Q_snprintf( line, sizeof( line ), "Press A / RIGHT TRIGGER to swap to %s", bMI6 ? "Janus" : "MI6" );
-		DrawText( m_hFontSmall, cx, midY, Color( 255, 255, 255, 230 ), line, true );
-		DrawText( m_hFontSmall, cx, midY + tallS + 6, Color( 180, 180, 180, 220 ), "(you respawn on the new team straight away)", true );
-		GESS_AddMenuHit( slot, content.x, midY - 4, content.x + content.w, midY + tallS + 4, GESS_MENUHIT_TEAM );
+		DrawText( m_hFontLarge, cx, midY - tallL * 2 - 6, GESS_GM_GOLD, line, true );
+		Q_snprintf( line, sizeof( line ), "Swap to %s", bMI6 ? "Janus" : "MI6" );
+		const int bw = Min( content.w, Max( content.w / 2, TextWide( m_hFontLarge, line ) + 30 ) ), bh = tallL + 10;
+		PaintMenuButton( slot, cx - bw / 2, midY - bh / 2, bw, bh, line, true, true, GESS_MENUHIT_TEAM, 0 );
+		DrawText( m_hFontSmall, cx, midY + bh / 2 + 6, Color( 230, 200, 80, 200 ), "(you respawn on the new team straight away)", true );
 		break;
 	}
 
@@ -1511,43 +1650,34 @@ void CGESplitScreenHud::PaintGameMenu( int slot, const GESSViewport_t &vp )
 			bEnabled[1] = bCanSuicide;
 			sel = pSS->GetSlotMenuSub( slot );
 			hit = GESS_MENUHIT_BUTTON;
-			help = "Up / Down: choose    A / RIGHT TRIGGER: select    Left / Right: more";
 		}
 		else
 		{
 			const char *pszQuestion = confirm == GESS_CONFIRM_SUICIDE ? "Are you sure?" :
 				( slot == 0 ? "End the match for everyone?" : "Leave the game?" );
-			DrawText( m_hFontLarge, cx, midY - tallL * 2 - 8, Color( 255, 255, 255, 255 ), pszQuestion, true );
+			DrawText( m_hFontLarge, cx, midY - tallL * 2 - 8, GESS_GM_GOLD, pszQuestion, true );
 			if ( confirm == GESS_CONFIRM_SUICIDE )
-				DrawText( m_hFontSmall, cx, midY - tallL - 4, Color( 200, 200, 200, 220 ), pszSuicide, true );
+				DrawText( m_hFontSmall, cx, midY - tallL - 4, Color( 230, 200, 80, 200 ), pszSuicide, true );
 			pszLabels[0] = "Cancel";
 			pszLabels[1] = "Confirm";
 			sel = pSS->GetSlotMenuConfirmSel( slot );
 			hit = GESS_MENUHIT_CONFIRM;
-			help = "Up / Down: choose    A / RIGHT TRIGGER: answer    B: cancel";
+			help = "D-pad: choose   A: answer   B: cancel";
 		}
 
 		const int bw = Min( content.w, Max( content.w / 3, Max( TextWide( m_hFontLarge, pszLabels[0] ), TextWide( m_hFontLarge, pszLabels[1] ) ) + 30 ) );
 		for ( int i = 0; i < 2; i++ )
-		{
-			const int by = midY - tallL / 2 + i * ( bh + 6 );
-			const bool bSel = sel == i;
-			surface()->DrawSetColor( bSel ? Color( 150, 125, 50, 255 ) : Color( 40, 40, 40, 255 ) );
-			surface()->DrawFilledRect( cx - bw / 2, by, cx + bw / 2, by + bh );
-			surface()->DrawSetColor( bSel ? Color( 255, 230, 120, 255 ) : Color( 90, 90, 90, 255 ) );
-			surface()->DrawOutlinedRect( cx - bw / 2, by, cx + bw / 2, by + bh );
-			DrawText( m_hFontLarge, cx, by + 4, bEnabled[i] ? Color( 255, 255, 255, 255 ) : Color( 130, 130, 130, 255 ), pszLabels[i], true );
-			GESS_AddMenuHit( slot, cx - bw / 2, by, cx + bw / 2, by + bh, hit, i );
-		}
+			PaintMenuButton( slot, cx - bw / 2, midY - tallL / 2 + i * ( bh + 6 ), bw, bh, pszLabels[i], sel == i, bEnabled[i], hit, i );
 		if ( confirm == GESS_CONFIRM_EXIT && slot == 0 )
-			DrawText( m_hFontSmall, cx, midY + bh * 2 + 18, Color( 200, 200, 200, 220 ), "The results are shown, then back to the menu", true );
+			DrawText( m_hFontSmall, cx, midY + bh * 2 + 18, Color( 230, 200, 80, 200 ), "The results are shown, then back to the menu", true );
 		else if ( confirm == GESS_CONFIRM_NONE && !bCanSuicide )
-			DrawText( m_hFontSmall, cx, midY + bh * 2 + 18, Color( 200, 200, 200, 220 ), "(only while you're alive)", true );
+			DrawText( m_hFontSmall, cx, midY + bh * 2 + 18, Color( 230, 200, 80, 200 ), "(only while you're alive)", true );
 		break;
 	}
 	}
 
-	DrawText( m_hFontSmall, cx, helpY, Color( 200, 200, 200, 230 ), help, true );
+	char szHelp[160];
+	DrawText( m_hFontSmall, cx, helpY, GESS_GM_GOLD, GESS_SlotPadPrompt( help, slot, szHelp, sizeof( szHelp ) ), true );
 }
 
 // The dead zone a stick has before it's measured (ges_ss_pad_deadzone)
@@ -1561,8 +1691,10 @@ void CGESplitScreenHud::PaintMenuRowBack( int x, int y, int w, int h, bool bSel 
 {
 	if ( !bSel )
 		return;
-	surface()->DrawSetColor( Color( 230, 200, 80, 70 ) );
+	surface()->DrawSetColor( Color( 120, 98, 30, 255 ) );
 	surface()->DrawFilledRect( x, y, x + w, y + h );
+	surface()->DrawSetColor( Color( 230, 200, 80, 255 ) );
+	surface()->DrawOutlinedRect( x, y, x + w, y + h );
 }
 
 void CGESplitScreenHud::PaintSlider( int slot, int row, int x, int y, int w, int h, float frac, const char *value, bool bSel )
@@ -1594,7 +1726,7 @@ const char *CGESplitScreenHud::PaintControllerPage( int slot, const GESSViewport
 		PaintMenuRowBack( area.x, y, area.w, rowH - 2, bSel );
 		GESS_AddMenuHit( slot, area.x, y, area.x + area.w, y + rowH - 2, GESS_MENUHIT_ROW, row );
 		const int ty = y + ( rowH - 2 - tall ) / 2;
-		const Color col = bSel ? Color( 255, 255, 255, 255 ) : Color( 210, 210, 210, 230 );
+		const Color col = bSel ? Color( 255, 255, 255, 255 ) : Color( 230, 200, 80, 255 );
 		switch ( row )
 		{
 		case GESS_CTRLROW_INVERT:
@@ -1622,8 +1754,8 @@ const char *CGESplitScreenHud::PaintControllerPage( int slot, const GESSViewport
 	}
 
 	if ( sel == GESS_CTRLROW_PAGE )
-		return "Left / Right: more    Down: settings    START / B: close";
-	return "Up / Down: choose    Left / Right: change    A: select    B: close";
+		return GESS_GM_HELP;
+	return "LB/RB: page   D-pad: choose / change   A: select   B: back";
 }
 
 const char *CGESplitScreenHud::PaintCalibrate( int slot, const GESSViewport_t &area )
@@ -1677,7 +1809,8 @@ const char *CGESplitScreenHud::PaintCalibrate( int slot, const GESSViewport_t &a
 		const bool bSel = sel == row;
 		PaintMenuRowBack( area.x, y, area.w, rowH - 1, bSel );
 		GESS_AddMenuHit( slot, area.x, y, area.x + area.w, y + rowH - 1, GESS_MENUHIT_ROW, row );
-		DrawText( m_hFontSmall, lx, y + 3, bSel ? Color( 255, 255, 255, 255 ) : Color( 210, 210, 210, 230 ), s_pszRows[row] );
+		char szRow[64];
+		DrawText( m_hFontSmall, lx, y + 3, bSel ? Color( 255, 255, 255, 255 ) : Color( 230, 200, 80, 255 ), GESS_SlotPadPrompt( s_pszRows[row], slot, szRow, sizeof( szRow ) ) );
 		if ( row == GESS_CALROW_LEFT || row == GESS_CALROW_RIGHT )
 		{
 			const CGESSGamepads::StickCal_t &sc = pPads->GetStickCal( pad, row == GESS_CALROW_LEFT ? 0 : 1 );
@@ -1689,7 +1822,7 @@ const char *CGESplitScreenHud::PaintCalibrate( int slot, const GESSViewport_t &a
 		}
 	}
 
-	return "Up / Down: choose    Left / Right: dead zone    R3: re-measure    A: select    B: back";
+	return "D-pad: choose / dead zone   R3: re-measure   A: select   B: back";
 }
 
 void CGESplitScreenHud::PaintMenu( int slot, const GESSViewport_t &vp )
@@ -1786,5 +1919,6 @@ void CGESplitScreenHud::PaintMenu( int slot, const GESSViewport_t &vp )
 		y += lineTall;
 	}
 
-	DrawText( m_hFontSmall, boxX + boxW / 2, boxY + boxH - lineTall - 2, Color( 200, 200, 200, 200 ), "A: select   B: back", true );
+	char szHelp[64];
+	DrawText( m_hFontSmall, boxX + boxW / 2, boxY + boxH - lineTall - 2, Color( 200, 200, 200, 200 ), GESS_SlotPadPrompt( "RT: select   B: back", slot, szHelp, sizeof( szHelp ) ), true );
 }

@@ -142,6 +142,14 @@ CGEWeapon::~CGEWeapon()
 
 void CGEWeapon::Spawn()
 {
+	// A Half-Life 2 weapon without its content (never given or spawned by the game itself)
+	if ( GE_IsHL2Weapon( GetWeaponID() ) && !GE_HL2WeaponAvailable( GetWeaponID() ) )
+	{
+		Warning( "%s needs Half-Life 2: Deathmatch's weapons imported (Split Screen menu, Weapons).\n", GetClassname() );
+		UTIL_Remove( this );
+		return;
+	}
+
 	AddSpawnFlags(SF_NORESPAWN);
 	// So NPC's will "see" us
 	AddFlag( FL_OBJECT );
@@ -193,6 +201,18 @@ void CGEWeapon::Precache( void )
 	// These are common enough to precache here.
 	PrecacheScriptSound( "Weapon.Empty" );
 	PrecacheScriptSound( "Weapon.Reload" );
+}
+
+bool CGEWeapon::HL2CanPrecache()
+{
+	if ( GE_HL2WeaponAvailable( GetWeaponID() ) )
+		return true;
+#ifdef CLIENT_DLL
+	// Somebody else's server has them: carry on, so the weapon has its (empty) info
+	return entindex() > 0;
+#else
+	return false;
+#endif
 }
 
 void CGEWeapon::Equip( CBaseCombatCharacter *pOwner )
@@ -792,7 +812,7 @@ bool CGEWeapon::HasAmmo( void )
 #else
 		clAutoswitch = cl_ge_weapon_switchempty.GetInt();
 #endif
-		if ( clAutoswitch < 1 || GetWeaponID() == WEAPON_REMOTEMINE) // Remote mines are the only weapon that needs this but it should still be a flag.
+		if ( clAutoswitch < 1 || GetWeaponID() == WEAPON_REMOTEMINE || GetWeaponID() == WEAPON_HL2_SLAM) // Remote mines are the only weapon that needs this but it should still be a flag.
 			return true;
 	}
 

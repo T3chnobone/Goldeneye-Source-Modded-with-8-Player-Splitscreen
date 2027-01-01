@@ -65,8 +65,8 @@ Every player's controller can drive the menu, not only player 1's:
 | A | Press a button, tick a box, or type in a text field |
 | B | Close the menu |
 | Y | Profiles / Match page |
-| START | Join (or leave) the next match |
-| LB / RB | Previous / next profile for that player |
+| START | Join the next match |
+| LB / RB | Previous / next profile for that player (after Guest comes a red "Leave": A on it leaves) |
 
 Holding the d-pad repeats, and speeds up after a second and a half (handy for kill limits).
 Other players' controllers can also use the left stick like a d-pad; player 1's sticks still move
@@ -88,11 +88,22 @@ On the Match page you pick:
   Gun, License to Kill, You Only Live Twice, Arsenal, Gun Trade, Dr. No Armor, A View to a
   Kill, The Living Daylights, Capture the Key and Tournament Deathmatch. Custom scenarios
   found in `python/ges/GamePlay` are listed too.
-- **Weapons**: which weapons are on the map, like the N64 game's weapon options. The list is
-  the same weapon sets online servers use (for example Power Weapons or Proximity Mines),
-  read from `scripts/loadouts/weapon_sets_default.txt` and any `weapon_sets_custom*.txt`, so
-  custom sets show up too. "Random" picks a new set each round. Gun Trade hands out its own
-  weapons, so the list is greyed out for it.
+- **Weapons**: which weapons are on the map: only the N64 GoldenEye's multiplayer weapon
+  options, in its order and with its names, under a "-- GoldenEye 007 --" header (greyed out;
+  the mouse can't pick it and left / right on a controller steps over it): Slappers Only,
+  Pistols, Throwing Knives, Hunting Knives, Automatics, Power Weapons, Sniper Rifles, Grenades,
+  Remote Mines, Grenade Launchers, Timed Mines, Proximity Mines, Rockets, Lasers, Golden Gun.
+  Each is the GoldenEye: Source set that matches it (`s_N64Sets` in `ge_splitscreen_match.cpp`:
+  `slappers`, `pistols`, `throwing_knives`, `knife_arena`, `automatics`, `power_weapons`,
+  `sniper_rifles`, `grenades`, `remote_mines`, `grenade_launchers`, `timed_mines`,
+  `proximity_mines`, `rockets`, `lasers`, `golden_guns`); a set missing from
+  `scripts/loadouts` is left out. The game's other sets stay in its files (online servers'
+  rotation uses them), the menu just doesn't list them; a saved choice that isn't listed any
+  more becomes Random. "Random" picks a new set each round from the listed ones only: the
+  match sets the server's `ge_ss_randomsets` to their idents (comma separated), and
+  `random_loadout` then picks any of them but the current one (`ge_loadoutmanager.cpp`). It's
+  emptied again when the match ends, so servers hosted later use the usual rotation. Gun
+  Trade hands out its own weapons, so the list is greyed out for it.
 - **Team game**: MI6 vs Janus. It is greyed out for modes that are always or never team
   games (for example the Golden Gun is never a team game, Capture the Key always is).
 - **Radar**: `ge_allowradar` for everyone in the match. Each player sees GoldenEye's own radar in
@@ -182,8 +193,10 @@ out again for the players who are playing. The spare cell lists who is in while 
 ## Joining
 
 - **In the menus (lobby)**: profiles are chosen here, not in the game. Player 1 is always in; the
-  other players press START to join (START again leaves). Each player then rotates through the
-  profiles and Guest with LB / RB (profiles another player is using are skipped). The
+  other players press START to join. Each player then rotates through the profiles and Guest
+  with LB / RB (profiles another player is using are skipped). After Guest comes "Leave", in
+  red: it looks like a profile but isn't one (never saved, edited or held), and pressing A on it
+  takes that player out of the lobby. A player still on "Leave" when the match starts doesn't join. The
   Split Screen menu's Profiles page lists who is in and with which profile. Everyone joins with
   their profile when the match starts; nobody gets a picker at the start of the game.
 - **In a game**: a player presses START and joins at once with the next free profile.
@@ -229,6 +242,12 @@ out again for the players who are playing. The spare cell lists who is in while 
   don't fire while it's open, and the controller still works as before. `ges_ss_menu_mouse 0`
   turns it off.
 - Guests stay through map changes. They leave when player 1 leaves.
+
+**At launch** the Split Screen menu opens on its **Profiles** page once the main menu shows (`ges_ss_open_profiles_at_launch 0` turns this off). The profile picked or created there is player 1's, the player driving the menus (`ges_ss_menu_pick_is_host 0` keeps them separate); one another player holds is skipped, and the page opens on player 1's profile. Once player 1 moves on from the Profiles page (to the Match page) their profile is **locked in**: LB / RB no longer change it, picking another profile on the Profiles page only edits that one, and their own profile can't be deleted. Their lobby card says "profile locked in". Closing the Split Screen menu and opening it again unlocks it.
+
+**Health Display cheat** (Cheats page, `ge_cheat_lifedisplay`): every player always sees a small copy of the START menu's health and armour dials in the bottom left of their view; `ges_ss_hud_lifedisplay_size` (0.16) is their height as a share of the view.
+
+**Shotgun shells**: the shells on the shotgun follow the reserve ammo every frame (not only on draw / reload), so ammo given after the gun is drawn shows.
 
 Controllers belong to players in the order they press a button. When the game starts no
 controller is player 1 yet, and the main menu shows "Press any button on a controller to be
@@ -650,10 +669,10 @@ friend can join with `connect <address>`; it changes every time a map loads.
 
 ## Changes (20 November)
 - **Mod version and update check on the main menu.** The bottom right corner of the main menu shows
-  "Split Screen Mod v0.3". Once per game start the newest GitHub release is fetched
-  (`api.github.com/repos/T3chnobone/ges-code-8PlayerSplitscreen/releases/latest`, through Steam's
+  "Split Screen Mod v0.4". Once per game start the newest GitHub release is fetched
+  (`api.github.com/repos/T3chnobone/Goldeneye-Source-Modded-with-8-Player-Splitscreen/releases/latest`, through Steam's
   HTTP client, which does HTTPS) and its tag is compared with the built-in version. If it is newer a
-  gold line under it says "Update available: v0.4 - click to download", and a click opens that
+  gold line under it says "Update available: v0.5 - click to download", and a click opens that
   release's page, where the setup is. No network or no Steam just leaves the version showing.
   `CGESSVersionLabel` in `game/client/ges/vgui/ge_splitscreen_version.cpp`.
   - **Bump `GES_SS_VERSION` in `ge_splitscreen_version.h` for every release**, to the release tag
@@ -689,3 +708,164 @@ friend can join with `connect <address>`; it changes every time a map loads.
   (`ges_ss_matchend_hold`). `ges_ss_matchend_delay` sets the wait, `ges_ss_matchend_prompt 0` turns it
   off, `ges_ss_debug_matchend` shows it straight away.
 - **ge_transition no longer strands you** in its small black room: it moves on 1 second after loading.
+
+## Changes (10 December): import Half-Life 2: Deathmatch characters and maps
+
+Players who own **Half-Life 2: Deathmatch** can use its characters and maps. Nothing of HL2DM's is
+copied or shipped with the mod: it's read from the player's own install every time the game starts.
+
+- **Import HL2DM characters**: a button in the Split Screen menu's character picker (or X on a
+  controller). **Import HL2DM maps**: the same in the Match page's map picker. Each button goes away
+  once its import worked; `cfg/ges_hl2dm_import.txt` remembers it (`characters`, `maps`, and HL2DM's
+  `path`). Delete that file (and `scripts/character/hl2dm_*.txt`) to start over.
+- **Finding HL2DM**: `ge_hl2dm_path` if set, else the Steam library the game runs from, else Steam's
+  folder (registry `SteamPath`) and every library in its `steamapps/libraryfolders.vdf`
+  (`appmanifest_320.acf` gives the folder name). Not installed: the picker says so in red and the
+  button stays.
+- **Mounting** (`client/ges/ge_hl2dm_import.cpp`): HL2DM's `hl2mp/hl2mp_pak.vpk` and `hl2mp` folder
+  are added to the `GAME` search path **after** the game's own paths, so GoldenEye's files always win
+  (and `hl2mp` also as the `HL2DM` path ID, to list its maps). Done at start up when anything was
+  imported. HL2 models and textures already come from Source SDK Base 2013's `hl2` VPKs.
+- **Characters**: 19 entries, HL2DM's player models (4 Combine, 9 male and 6 female rebels), are
+  written as `scripts/character/hl2dm_*.txt`: team Janus (Combine) or MI6 (rebels), weight 1. Each
+  plays a GoldenEye body (`model`, a Russian soldier or the female scientist) for GoldenEye's
+  animations, hit boxes and first person arms, and has the HL2DM model as its new `overlaymodel`.
+  The server networks it like a custom head; clients draw the HL2DM model with every bone placed on
+  the body's bone of the same name (both are ValveBiped) and don't draw the body
+  (`C_GECustomHead` full body mode, `C_BaseAnimating::GESetHideBody`). Ragdolls get a copy.
+  Imported characters are loaded after the sorted GoldenEye ones (`GECharacters_LoadImported`),
+  so GoldenEye characters keep the same index everywhere. In the picker they show the random
+  portrait with their name.
+- **Maps**: HL2DM's `maps/*.bsp` join the Match page's map list after GoldenEye's, named like
+  "Lockdown (HL2DM)", with HL2DM's own thumbnails. As such a map loads, the server
+  (`server/ges/ge_hl2dm_entities.cpp`, hooked in `mapentities.cpp`) turns HL2 weapons into
+  `ge_weaponspawner`s and their ammo into `ge_ammospawner`s in a slot of the match's weapon set
+  (crowbar / stunstick 1, pistol 2, 357 / gravity gun 3, SMG 4, shotgun 5, AR2 6, crossbow 7,
+  grenades / SLAM / RPG 8, the power weapon slot), suit batteries into half armour, and
+  `info_player_combine` / `_rebel` into Janus / MI6 spawns. `info_player_deathmatch` already works.
+  `ge_hl2dm_remap 0` turns this off.
+- **Map picker tabs**: once HL2DM maps are imported, the map picker has two tabs at the top,
+  **GoldenEye** and **Half-Life 2**, each holding its own maps. LB / RB on a controller, a click,
+  or Tab switch them; it opens on the tab of the map that's chosen now.
+- **Weapons**: Half-Life 2's twelve are GoldenEye weapons of their own now, see "Half-Life 2's
+  weapons" below.
+- **Pictures**: imported characters use HL2DM's own picture of their model from its multiplayer options (`materials/vgui/playermodels/<model>`), in the character picker and on the Profiles page. HL2DM maps have no loading screens, so the map picker's big preview shows HL2DM's picture of the map (`materials/vgui/maps/menu_thumb_<map>`, as in its Create Server list). Both are read from the player's install like everything else; characters imported earlier get theirs too.
+
+## Changes (13 December): crash when a guest's ragdoll was made
+
+- **Fixed: the game crashed when a split screen guest's ragdoll was made**, since smooth crouch was
+  added. A ragdoll copies the player's interpolated variables by name
+  (`C_HL2MPRagdoll::Interp_Copy`), and the guest view height smooth crouch interpolates
+  (`C_GEMPPlayer::m_iv_flSplitViewZ`) had no name, so it compared against a null pointer. It has a
+  name now, and `Interp_Copy` skips any variable without one.
+
+## Changes (13 December): Half-Life 2's weapons
+
+- **Import**: the Match page's Weapons list ends with "Import Half-Life 2 weapons..." until they're
+  imported (pick it with the mouse, or step onto it and press A). It needs Half-Life 2: Deathmatch
+  installed, like the characters and maps. It writes `scripts/weapon_hl2_*.txt` and
+  `scripts/loadouts/weapon_sets_custom_hl2.txt`, which only *name* HL2's models and sounds: nothing
+  of Valve's is in the mod, the game reads it from the player's own install
+  (`client/ges/ge_hl2dm_import.cpp`, which also holds every gun's numbers). To undo it, delete those
+  files and the `weapons` line in `cfg/ges_hl2dm_import.txt`.
+- **Sets**, under a "Half-Life 2" heading: Mixed, Pistols, Automatics, Shotguns, Crossbows,
+  Explosives and Melee. They work on GoldenEye's maps and HL2DM's. "Random" still only picks
+  GoldenEye's sets, and their weight is 0, so an online server's rotation doesn't pick them either.
+- **The weapons** (`shared/ges/weapon_hl2.cpp`, and the ends of `weapon_grenade.cpp` and
+  `weapon_rocket_launcher.cpp`) are real `CGEWeapon`s with weapon IDs after the Laptop Gun's, so no
+  older ID changed, and ten ammo types of their own (`ge_shareddefs.h`, `ge_gamerules.cpp`).
+  Damage is balanced like GoldenEye's nearest gun; magazines are HL2's.
+  - SMG: secondary fire launches a grenade (one per gun and per SMG ammo crate, three at most; the
+    HUD doesn't show how many).
+  - Shotgun: pumps, loads shell by shell, secondary fire shoots two shells.
+  - Pulse rifle: aims in; no energy ball.
+  - Crossbow: aims in; its bolt really flies (`server/ges/npc_hl2bolt.cpp`).
+  - RPG: guided by laser, see "Half-Life 2's RPG is guided by laser" below.
+  - SLAM: a remote mine with HL2's detonator; no laser tripmine.
+  - Gravity gun: punts props, dropped weapons, grenades and players, and pulls things closer;
+    it doesn't carry them.
+  - 9mm pistol, .357 Magnum, frag grenade, crowbar and stunstick do what they say.
+- **Without the import** (`shared/ges/ge_hl2weapons.cpp`) anything that asks for one of them (a set, a
+  spawner, Python) gets GoldenEye's nearest weapon. The server decides once per map. A player who
+  joins such a server without having imported them sees missing models.
+- **Search paths**: Source SDK Base has older versions of a few of the world models, without the bone
+  that puts them in a player's hand. Once the weapons are imported HL2DM's pack is mounted ahead of
+  the Base's packs (after the mod's folder and the Base's loose `hl2` folder, so scripts don't change).
+- **Bots**: `python/ges/Ai/Utils/Weapons.py` (in `splitscreen_resources`, part of the release now)
+  ranks the new guns next to GoldenEye's. Bots don't use the SLAM, as they never used remote mines.
+- The new weapons add network classes: `client.dll` and `server.dll` must be installed together.
+
+## Changes (13 December): Half-Life 2's RPG is guided by laser
+
+- **Laser dot** (`shared/ges/ge_laserdot.cpp`, entity `env_ge_laserdot`): while a player holds the RPG
+  and has a rocket to fire or steer, a red dot shows where they aim, to everyone. The server puts it
+  where that player's own eyes look (split screen guests are players of their own there). In the
+  player's own view it's drawn from that view's camera, so it stays in the middle of it. The sprite
+  is HL2's `sprites/redglow1`, read from the player's install, or GoldenEye's `laser_muzzle1`.
+- **Steering** (`CGERocket::SeekThink` and `GetGuidedPosition`, after HL2's `CMissile`): 1500 units a
+  second, turning 12.5% of the way to the dot every 15 ms, for 20 seconds at most. Nearer than the
+  dot it follows the laser; past it, it turns back. If its player dies or puts the RPG away it flies
+  straight on, and it's steered again if they take the same RPG out again. Bots' rockets fly straight.
+- **One at a time**: the RPG isn't reloaded, doesn't fire and isn't switched away from for being empty
+  while its rocket flies.
+- **Start**: 6 units right of the crosshair, nearer to the middle if something's in the way there.
+- **Blast**: 1056 damage within 170 units, twice the damage of GoldenEye's grenade (528 within 120)
+  over twice the area. It's set in `weapon_rocket_launcher.cpp`, so weapons needn't be imported again.
+
+## Changes (13 December): Half-Life 2's RPG in wide views
+
+- In 2 player split screen (top / bottom halves, 32:9) the RPG looked like half a tube lying
+  sideways in the middle of the view. It plays the right animation: the model is held up at the
+  side and its tube has no back, made to run out of the side of a 16:9 screen, and the wider view
+  showed past the end. `CWeaponHL2RPG::AddViewmodelBob` (`shared/ges/weapon_rocket_launcher.cpp`)
+  lowers it by 9 units in views of 2.4:1 and wider (less from 16:9 up), so the tube runs out of the
+  bottom. 16:9 views are unchanged, and the other Half-Life 2 guns don't need it.
+
+## Changes (15 December): Half-Life 2's crossbow pins bodies to walls
+
+- When a crossbow bolt kills a player or bot and a wall is at most 96 units behind where it hit them
+  (along the bolt's path; the world or something that doesn't move, not the sky, not one it only
+  grazes), the bolt goes on into the wall and stays there 20 seconds, and the body is pinned on it.
+  Server: `CGEHL2Bolt::PinToWall` (`server/ges/npc_hl2bolt.cpp`), which sends the temp entity
+  `TE_GERagdollPin` (`server/ges/te_ge_ragdollpin.cpp`) to everyone, reliably.
+- Ragdolls are each client's own physics, so each client pins its copy
+  (`client/ges/c_te_ge_ragdollpin.cpp`): the body is knocked towards the wall, the part nearest where
+  the bolt went in is pulled to 4 units in front of where the bolt went into the wall (within 0.6 s)
+  and held there (its physics object stops moving), and the rest hangs from it. If something's in the
+  way and it's not within 16 units by then, it's an ordinary ragdoll. In split screen there's one
+  client, so every view shows the same body; online, each player's copy hangs the same way, give or
+  take its fall.
+- `ge_hl2bolt_pin_dist` (server, default 96, 0 = never) and `ge_hl2bolt_pin` (client, 0 = off).
+
+## Changes (15 December): Half-Life 2's airboat in split screen, and the Half-Life 2 map pictures
+
+- **Airboat steering (players 2-4)**: a guest's stick also pressed the move "keys", and HL2's vehicles
+  take those as a keyboard's: full lock left or right at the slightest touch, full throttle. Not in a
+  vehicle (`FillGuestCmds`), so the airboat gets the stick's own steering and throttle, as player 1's
+  controller already did.
+- **Airboat view (players 2-4)**: in a vehicle HL2 keeps the view angles relative to it, and only the
+  local player's view knew that. A guest's view now comes from the airboat's driver's eyes and turns
+  with it (`GESS_GuestVehicleView` in `GetGuestView`), looks ahead on getting in, and goes through the
+  airboat's own view limits and turn-back-to-the-front (`UpdateViewAngles`) like player 1's. Aim assist
+  is off in a vehicle (for everyone). The server keeps a guest's local angles while it waits
+  (`LocalEyeAngles`, `ProcessHostUsercmds`). `vehicle_viewblend_shared.cpp` no longer turns player 1's
+  view when a guest gets in. Player 1's right stick counts as "looking around" for the airboat.
+- **Map pictures**: HL2DM has pictures for its own seven maps only (small squares), so the other
+  imported maps showed GoldenEye's default, and the preview was a square in a black box. The first time
+  an imported map without one is played (after 2.5 s, from the player's spot, facing the most open way),
+  `CViewRender::RenderHL2DMMapPicture` (`client/view.cpp`, `client/ges/ge_hl2dm_mappictures.cpp`)
+  renders a 512x256 preview like GoldenEye's loading screens and a 128x96 thumbnail on a black square
+  like its thumbnails, into `materials/vgui/maps/ges_hl2dm/` of the mod (made on the player's computer;
+  nothing of HL2DM's is copied). The menu uses them before HL2DM's own. `ges_hl2dm_map_pictures`
+  loads every map without them in turn (`all`: again for every one); `ges_hl2dm_map_pictures_auto 0`
+  stops the automatic ones.
+
+## Changes (16 December): the radar in tall views; airboat test tools
+
+- **Radar**: each view's radar was placed 378 of 480 units down, scaled by the view's narrower side,
+  so in views taller than 4:3 (5 to 8 players, about 480 x 540) it sat halfway down. It's now
+  measured up from the bottom of the view (`GESS_PaintRadar`, `ge_hudradar.cpp`).
+- **Testing**: `ges_ss_debug_move <player> <left x> <left y> [seconds] [use]` moves any player's left
+  stick (players without a controller too); `ges_ss_debug_vehicle <player> [x y z]` (cheat) puts a
+  player in the nearest free vehicle or takes them out; `ges_debug_airboat` (client) and
+  `ges_debug_airboat_sv` (server) print the airboats' positions every frame / think.

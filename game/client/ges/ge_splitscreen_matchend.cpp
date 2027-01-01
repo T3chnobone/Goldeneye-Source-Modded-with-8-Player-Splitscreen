@@ -187,7 +187,8 @@ public:
 		}
 		y += btnH + 10;
 
-		DrawText( m_hFontSmall, cx, y, Color( 200, 200, 200, 230 ), "Left / Right: choose    A / START: select", true );
+		char szHint[96];
+		DrawText( m_hFontSmall, cx, y, Color( 200, 200, 200, 230 ), GESS_SlotPadPrompt( "Right stick: choose    RT / START: select", 0, szHint, sizeof( szHint ) ), true );
 	}
 
 private:
@@ -330,18 +331,14 @@ bool GESS_MatchEnd_Update()
 		if ( !p.connected )
 			continue;
 
-		if ( p.WasPressed( GESS_PAD_DPAD_LEFT ) || p.WasPressed( GESS_PAD_DPAD_UP ) )
-			dir = -1;
-		else if ( p.WasPressed( GESS_PAD_DPAD_RIGHT ) || p.WasPressed( GESS_PAD_DPAD_DOWN ) )
-			dir = 1;
-
-		// The left stick: one step each time it's pushed left or right
-		const bool bStick = fabsf( p.lx ) > 0.6f;
+		// The right stick (not the d-pad): one step each time it's pushed left or right
+		const bool bStick = fabsf( p.rx ) > 0.6f;
 		if ( bStick && !s_bPadStickHeld[pad] )
-			dir = p.lx > 0 ? 1 : -1;
-		s_bPadStickHeld[pad] = fabsf( p.lx ) > 0.3f;
+			dir = p.rx > 0 ? 1 : -1;
+		s_bPadStickHeld[pad] = fabsf( p.rx ) > 0.3f;
 
-		if ( p.WasPressed( GESS_PAD_A ) || p.WasPressed( GESS_PAD_RT ) || p.WasPressed( GESS_PAD_START ) )
+		// The right trigger picks (not A)
+		if ( p.WasPressed( GESS_PAD_RT ) || p.WasPressed( GESS_PAD_START ) )
 			bPick = true;
 
 		// The presses are ours: no START menu, jump or fire from them

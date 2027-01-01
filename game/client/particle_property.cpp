@@ -16,6 +16,9 @@
 #include "particles_new.h"
 #include "engine/ivdebugoverlay.h"
 #include "bone_setup.h"
+#ifdef GE_DLL
+#include "ge_splitscreen_client.h"
+#endif
 #else
 
 #include "baseentity.h"
@@ -631,7 +634,11 @@ void CParticleProperty::UpdateControlPoint( ParticleEffectList_t *pEffect, int i
 
 					if ( pEffect->pParticleEffect->GetIsViewModelEffect() )
 					{
+#ifdef GE_DLL
+						GESS_FormatViewModelAttachment( pAnimating, vecOrigin, true );
+#else
 						FormatViewModelAttachment( vecOrigin, true );
+#endif
 					}
 				}
 			}

@@ -172,6 +172,16 @@ public:
 		}
 	}
 
+	// Where OnTick puts the top of the label (its bounds are only set while it shows)
+	int TopEdge()
+	{
+		UpdateFonts();
+		int sw, sh;
+		vgui::surface()->GetScreenSize( sw, sh );
+		const int tall = LineTall( m_hFont ) + ( m_bUpdate ? LineTall( m_hSmallFont ) : 0 );
+		return sh - tall - Max( 6, sh / 60 );
+	}
+
 	virtual void OnMousePressed( vgui::MouseCode code )
 	{
 		if ( !m_bUpdate || code != MOUSE_LEFT )
@@ -356,6 +366,16 @@ private:
 };
 
 static GameUI<CGESSVersionLabel> g_GESSVersionLabel;
+
+int GESS_VersionLabelTop()
+{
+	if ( g_GESSVersionLabel.GetNativePanel() )
+		return g_GESSVersionLabel->TopEdge();
+
+	int sw, sh;
+	vgui::surface()->GetScreenSize( sw, sh );
+	return sh;
+}
 
 CON_COMMAND( ges_ss_version, "Show the Split Screen Mod version and whether an update is out" )
 {

@@ -1,0 +1,9 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/weapons/laptopsentry/sentry_dark"
+	"$phong" "1"
+	"$phongexponent" "30"
+	"$phongboost" "0.35"
+	"$phongfresnelranges" "[0.3 0.7 1]"
+}
+

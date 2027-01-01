@@ -42,7 +42,7 @@ void CGEShell::Spawn( void )
 	SetDamage( 320 );
 	SetDamageRadius( 260 );
 
-	SetModel( "models/weapons/gl/grenadeprojectile.mdl" );
+	SetModel( m_iWeaponID == WEAPON_HL2_SMG1 ? "models/items/ar2_grenade.mdl" : "models/weapons/gl/grenadeprojectile.mdl" );
 	SetSize( -Vector(3,3,3), Vector(3,3,3) );
 	
 	// So NPC's can "see" us
@@ -77,6 +77,8 @@ void CGEShell::Spawn( void )
 void CGEShell::Precache( void )
 {
 	PrecacheModel("models/weapons/gl/grenadeprojectile.mdl");
+	if ( m_iWeaponID == WEAPON_HL2_SMG1 )
+		PrecacheModel( "models/items/ar2_grenade.mdl" );
 	BaseClass::Precache();
 }
 
@@ -204,7 +206,8 @@ void CGEShell::VPhysicsCollision( int index, gamevcollisionevent_t *pEvent )
 	CollisionEventToTrace( index, pEvent, tr );
 
 	// If we hit another player or hit the floor after a wall/ceiling bounce, instantly explode
-	if ( pOther->IsPlayer() || pOther->IsNPC() || ( CanExplode() && tr.plane.normal.z < -0.6f ) )
+	// (the SMG's grenade always does)
+	if ( m_iWeaponID == WEAPON_HL2_SMG1 || pOther->IsPlayer() || pOther->IsNPC() || ( CanExplode() && tr.plane.normal.z < -0.6f ) )
 	{
 		SetNextThink( gpGlobals->curtime );
 		return;

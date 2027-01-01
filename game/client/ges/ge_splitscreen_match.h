@@ -39,9 +39,16 @@ struct GESSWeaponSet_t
 {
 	char ident[64];
 	char name[64];
+	bool header;	// A category title in the list ("GoldenEye 007"), not a set: can't be chosen
 };
 
+// The Weapons list's last entry until Half-Life 2's weapons are imported: not a set either
+#define GESS_WEAPONSET_IMPORT	"(import_hl2)"
+
 #define GESS_WEAPONSET_RANDOM	"random_loadout"
+// Server setting: the sets "Random" picks from in a split screen match (comma separated;
+// empty = the game's own random rotation, as online)
+#define GESS_RANDOMSETS_CVAR	"ge_ss_randomsets"
 
 // Cheats (the Split Screen menu's Cheats page). Each is an on / off server setting that the
 // match sets when it starts and saves as "cheat_<key>". To add one: a line here (and raise
@@ -53,7 +60,7 @@ struct GESSCheatDef_t
 	const char *help;		// One line under it
 	const char *cvar;		// The server setting it turns on
 };
-#define GESS_NUM_CHEATS		2
+#define GESS_NUM_CHEATS		4
 #define GESS_MAX_CHEATS		16
 extern const GESSCheatDef_t g_GESSCheats[GESS_NUM_CHEATS];
 
@@ -107,8 +114,9 @@ public:
 	const GESSGameMode_t &GetMode( int i ) const	{ return m_Modes[i]; }
 	int  FindMode( const char *ident ) const;
 
-	// Weapon sets from scripts/loadouts/weapon_sets_*.txt, default sets first.
-	// The first entry is always "Random".
+	// Weapon sets from scripts/loadouts/weapon_sets_*.txt: only the ones matching the
+	// N64 GoldenEye's multiplayer weapon options (s_N64Sets in the .cpp), in its order,
+	// under a "GoldenEye 007" header. The first entry is always "Random".
 	void RefreshWeaponSets();
 	int  GetWeaponSetCount() const						{ return m_WeaponSets.Count(); }
 	const GESSWeaponSet_t &GetWeaponSet( int i ) const	{ return m_WeaponSets[i]; }

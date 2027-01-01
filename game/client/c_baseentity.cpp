@@ -42,6 +42,7 @@
 #include "proto_version.h"
 #ifdef GE_DLL
 #include "ge_splitscreen_client.h"
+#include "materialsystem/itexture.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -1816,8 +1817,40 @@ bool C_BaseEntity::IsTwoPass( void )
 	return modelinfo->IsTranslucentTwoPass( GetModel() );
 }
 
+#ifdef GE_DLL
+static ConVar ges_ss_glass( "ges_ss_glass", "0", FCVAR_ARCHIVE, "Split screen: refracting glass on brushes (Complex's light covers). 0: clear glass, nothing drawn. 1: bend a copy of the view being drawn." );
+static ConVar ges_ss_debug_glass( "ges_ss_debug_glass", "0", FCVAR_DONTRECORD, "Testing: log the refracting glass drawn in each split screen view." );
+
+// Split screen: is this a brush with a material that samples the frame buffer?
+// Nothing copies the frame buffer for brushes, so they show the last copy made,
+// which can be another player's view or the whole screen.
+static bool GESS_IsRefractBrush( const model_t *pModel )
+{
+	if ( !pModel || !GESS_IsSplitActive() || modelinfo->GetModelType( pModel ) != mod_brush )
+		return false;
+
+	IMaterial *pMaterials[64];
+	const int nMaterials = Min( modelinfo->GetModelMaterialCount( pModel ), (int) ARRAYSIZE( pMaterials ) );
+	if ( nMaterials <= 0 )
+		return false;
+
+	Q_memset( pMaterials, 0, sizeof( pMaterials ) );
+	modelinfo->GetModelMaterials( pModel, nMaterials, pMaterials );
+	for ( int i = 0; i < nMaterials; i++ )
+	{
+		if ( pMaterials[i] && pMaterials[i]->NeedsPowerOfTwoFrameBufferTexture() )
+			return true;
+	}
+	return false;
+}
+#endif
+
 bool C_BaseEntity::UsesPowerOfTwoFrameBufferTexture()
 {
+#ifdef GE_DLL
+	if ( ges_ss_glass.GetBool() && GESS_IsRefractBrush( model ) )
+		return true;
+#endif
 	return false;
 }
 
@@ -1963,6 +1996,26 @@ int C_BaseEntity::DrawBrushModel( bool bDrawingTranslucency, int nFlags, bool bT
 	}
 	else
 	{
+#ifdef GE_DLL
+		// The refracting surfaces are the translucent ones; a two pass brush's other
+		// surfaces are drawn in the opaque pass
+		if ( ( bDrawingTranslucency || !bTwoPass ) && GESS_IsRefractBrush( model ) )
+		{
+			if ( ges_ss_debug_glass.GetBool() )
+			{
+				CMatRenderContextPtr pRenderContext( materials );
+				int x, y, w, h;
+				pRenderContext->GetViewport( x, y, w, h );
+				ITexture *pRT = pRenderContext->GetRenderTarget();
+				ITexture *pCopy = pRenderContext->GetFrameBufferCopyTexture( 0 );
+				Msg( "glass %d %s: frame %d viewport %d,%d %dx%d translucent %d twopass %d rt %s copy %s\n", entindex(), modelinfo->GetModelName( model ),
+					gpGlobals->framecount, x, y, w, h, bDrawingTranslucency, bTwoPass, pRT ? pRT->GetName() : "none", pCopy ? pCopy->GetName() : "none" );
+			}
+
+			if ( !ges_ss_glass.GetBool() )
+				return 1;
+		}
+#endif
 		DrawBrushModelMode_t mode = DBM_DRAW_ALL;
 		if ( bTwoPass )
 		{

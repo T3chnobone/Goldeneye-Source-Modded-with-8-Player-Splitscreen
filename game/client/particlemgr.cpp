@@ -30,6 +30,9 @@
 #include "rtime.h"
 #endif
 #include "tier0/icommandline.h"
+#ifdef GE_DLL
+#include "ge_splitscreen_client.h"
+#endif
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
@@ -319,6 +322,13 @@ int CParticleEffectBinding::DrawModel( int flags )
 	{
 		return 0;
 	}
+
+#ifdef GE_DLL
+	// Split screen: a first person gun's flash only in its player's own view (it's
+	// drawn without depth testing, so the others saw it through walls)
+	if ( m_hOwnerEntity.IsValid() && GESS_ShouldHideParticlesForCurrentView( ClientEntityList().GetBaseEntityFromHandle( m_hOwnerEntity ) ) )
+		return 0;
+#endif
 
 	SetDrawn( true );
 	

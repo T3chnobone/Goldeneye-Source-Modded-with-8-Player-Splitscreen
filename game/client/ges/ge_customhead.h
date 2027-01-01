@@ -37,7 +37,12 @@ public:
 
 	// Puts the head model on pSource (which then hides its own head).
 	// NULL when the model can't be loaded (e.g. an imported head this PC doesn't have).
-	static C_GECustomHead *Create( C_BaseAnimating *pSource, const char *pszModel, int skin );
+	static C_GECustomHead *Create( C_BaseAnimating *pSource, const char *pszModel, int skin, bool bFullBody = false );
+
+	// Full body: the whole model is drawn on the source's bones (bones matched by
+	// name) and the source isn't drawn at all. Used by imported HL2DM characters,
+	// whose own animations don't fit GoldenEye's.
+	bool IsFullBody() const { return m_bFullBody; }
 
 	C_BaseAnimating *GetSource() const { return m_hSource.Get(); }
 	const char *GetHeadModel() const { return m_szModel; }
@@ -62,6 +67,7 @@ private:
 	EHANDLE						m_hLastRagdoll;		// Last ragdoll a copy was made for
 	char						m_szModel[MAX_PATH];
 	bool						m_bLastShouldDraw;
+	bool						m_bFullBody;
 
 	// Bone map, rebuilt when either model changes
 	const studiohdr_t			*m_pMapHdr;
@@ -75,6 +81,10 @@ private:
 // Works out the model for a networked custom head. False when there's none or
 // it isn't available on this PC (the body then keeps its own head).
 bool GECustomHead_GetModel( int headChar, int headSkin, const char *headFile, char *pszModel, int len, int &skin );
+
+// Whether a networked head is a whole character drawn over the body (a character
+// skin with an "overlaymodel", e.g. an imported HL2DM character)
+bool GECustomHead_IsFullBody( int headChar, int headSkin, const char *headFile );
 
 // A player's death ragdoll is being made (C_HL2MPRagdoll::CreateHL2MPRagdoll).
 // Before it reads the player's bones: shows the player's own head again, so the

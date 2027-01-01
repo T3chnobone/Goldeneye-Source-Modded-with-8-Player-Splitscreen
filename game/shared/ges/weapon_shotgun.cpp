@@ -216,24 +216,43 @@ bool CWeaponShotgun::Deploy(void)
 }
 
 
+// The shells on the gun follow the clip as it changes, not only on draw and reload,
+// so each shot takes one shell off the gun.
+void CWeaponShotgun::ItemPostFrame(void)
+{
+	BaseClass::ItemPostFrame();
+
+	if (!m_bInReload && m_iShellBodyGroup[0] != -1)
+	{
+		CBaseCombatCharacter *pOwner = GetOwner();
+		if (pOwner && pOwner->GetActiveWeapon() == this)
+			CalculateShellVis(false);
+	}
+}
+
 void CWeaponShotgun::CalculateShellVis(bool fillclip)
 {
-	// Shells on the shotgun viewmodel will be removed if the reserve ammo is less than 5.  
-	// Each time we draw and reload, we check to see if this is the case, and if it is we change bodygroups accordingly.
+	// The five shells on the shotgun show the rounds loaded in the clip, so they go
+	// down one by one as the gun fires and come back when it reloads.
+	// (The original code showed the reserve ammo instead, which left a full set of
+	// shells on the gun with an empty clip.)
 
 	CBaseCombatCharacter *pOwner = GetOwner();
 
 	if (!pOwner)
 		return;
 
-	int reserveammo = pOwner->GetAmmoCount(m_iPrimaryAmmoType);
+	int shells = m_iClip1;
 
-	if (fillclip) //If we need to fill the clip, just subtract the difference between the max capacity and the current value.
-		reserveammo -= GetMaxClip1() - m_iClip1; //This can be negative, it won't change the comparision results.
+	if (fillclip) // Called as the gun goes offscreen during a reload: show the clip it is about to have.
+		shells = MIN(GetMaxClip1(), m_iClip1 + pOwner->GetAmmoCount(m_iPrimaryAmmoType));
 
 	for (int i = 4; i >= 0; i--)
 	{
-		if (reserveammo > i)
+		if (m_iShellBodyGroup[i] < 0)
+			continue;
+
+		if (shells > i)
 			SwitchBodygroup(m_iShellBodyGroup[i], 0);
 		else
 			SwitchBodygroup(m_iShellBodyGroup[i], 1);

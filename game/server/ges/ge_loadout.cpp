@@ -11,6 +11,7 @@
 #include "ge_loadout.h"
 #include "ge_loadoutmanager.h"
 #include "ge_shareddefs.h"
+#include "ge_hl2weapons.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -81,11 +82,14 @@ void CGELoadout::Activate( void )
 			weapid = PickGroupWeapon(vWeaponList, vWeaponWeights, vWeaponLevels, -1, 1);
 		}
 		
+		// A Half-Life 2 weapon that isn't available here becomes the GoldenEye one nearest to it
+		weapid = GE_HL2WeaponResolve( weapid );
+
 		// Set the weapon as active
 		m_vActiveWeapons[i] = weapid;
 
 		// Set the previous level to this level and increment it if this weapon has already shown up in the set.  Prevents weapon spam.
-		prevgroup = vWeaponLevels[weapid];
+		prevgroup = GetStrengthOfWeapon( weapid );
 
 
 		if (prevgroup < 8) //Don't increment if prevgroup is already as high as it can go

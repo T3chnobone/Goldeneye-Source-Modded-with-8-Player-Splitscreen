@@ -21,6 +21,7 @@
 #include "in_buttons.h"
 #include "gamerules.h"
 #include "view.h"
+#include "iclientvehicle.h"
 #include "vgui/ISurface.h"
 #include "vgui/ISystem.h"
 #include "vgui/IInput.h"
@@ -124,6 +125,59 @@ bool GESS_GetPlayerViewSetup( C_BaseEntity *pPlayer, Vector &origin, QAngle &ang
 	else if ( GESS_IsLocalGuest( pPlayer ) )
 		slot = ToGEMPPlayer( pPlayer )->GetSplitSlot();
 	return slot >= 0 && g_GESplitScreenClient.GetSlotViewSetup( slot, origin, angles, fov, fovViewmodel );
+}
+
+//-----------------------------------------------------------------------------
+// Half-Life 2's vehicles (the airboat on imported HL2DM maps). In a vehicle a
+// player's view angles are the vehicle's own (relative to it, like HL2's):
+// the view turns with it, and looking around is relative to its front.
+//-----------------------------------------------------------------------------
+static C_BaseAnimating *GESS_VehicleOf( C_BasePlayer *pPlayer )
+{
+	if ( !pPlayer || !pPlayer->IsInAVehicle() )
+		return NULL;
+	IClientVehicle *pVehicle = pPlayer->GetVehicle();
+	C_BaseEntity *pEnt = pVehicle ? pVehicle->GetVehicleEnt() : NULL;
+	return pEnt ? pEnt->GetBaseAnimating() : NULL;
+}
+
+bool GESS_InVehicle( C_BasePlayer *pPlayer )
+{
+	return GESS_VehicleOf( pPlayer ) != NULL;
+}
+
+// Where a guest driving a vehicle sees from: the driver's eyes on the vehicle,
+// their angles turned with it
+static bool GESS_GuestVehicleView( C_BasePlayer *pPlayer, const QAngle &localAngles, Vector &origin, QAngle &angles )
+{
+	C_BaseAnimating *pVehicle = GESS_VehicleOf( pPlayer );
+	if ( !pVehicle )
+		return false;
+
+	QAngle eyeAngles;
+	const int iEyes = pVehicle->LookupAttachment( "vehicle_driver_eyes" );
+	if ( iEyes <= 0 || !pVehicle->GetAttachment( iEyes, origin, eyeAngles ) )
+		origin = pVehicle->WorldSpaceCenter() + Vector( 0, 0, 32 );
+
+	matrix3x4_t local, world;
+	AngleMatrix( localAngles, local );
+	ConcatTransforms( pVehicle->EntityToWorldTransform(), local, world );
+	MatrixAngles( world, angles );
+	return true;
+}
+
+// Looking straight ahead from the driver's seat, in the vehicle's own angles
+static bool GESS_VehicleForward( C_BasePlayer *pPlayer, QAngle &localAngles )
+{
+	C_BaseAnimating *pVehicle = GESS_VehicleOf( pPlayer );
+	if ( !pVehicle )
+		return false;
+	Vector eyeOrigin;
+	const int iEyes = pVehicle->LookupAttachment( "vehicle_driver_eyes" );
+	if ( iEyes <= 0 || !pVehicle->GetAttachmentLocal( iEyes, eyeOrigin, localAngles ) )
+		localAngles.Init();
+	localAngles[ROLL] = 0;
+	return true;
 }
 
 void CGESplitScreenClient::SetSlotViewSetup( int slot, const Vector &origin, const QAngle &angles, float fov, float fovViewmodel )
@@ -365,10 +419,13 @@ CGESplitScreenClient::CGESplitScreenClient() : CAutoGameSystemPerFrame( "CGESpli
 		s.profile = -1;
 		s.angles.Init();
 		s.angleResetSeen = -1;
+		s.vehicleSeen = 0;
 		s.joinSentTime = 0;
 		s.pendingCycle = 0;
 		s.menuRepeatTime = 0;
 		s.profileChosen = false;
+		s.profileAccepted = true;
+		s.onLeave = false;
 		s.debugNoPad = false;
 		s.team = 0;
 		s.ctrlRow = GESS_CTRLROW_PAGE;
@@ -406,7 +463,12 @@ CGESplitScreenClient::CGESplitScreenClient() : CAutoGameSystemPerFrame( "CGESpli
 	m_bRenderViewerFirstPerson = false;
 	m_flCursorX = m_flCursorY = 0;
 	m_bPadMouseDown = false;
+	m_bCursorWarpPending = false;
+	m_iCursorWarpX = m_iCursorWarpY = 0;
+	m_iHostAcceptFrame = -100;
 	m_bCursorWasVisible = false;
+	m_bMenuPadMode = false;
+	m_bMouseParked = false;
 	m_iMenuNavPad = -1;
 	for ( int i = 0; i < GES_SS_MAX_PADS; i++ )
 	{
@@ -419,7 +481,11 @@ CGESplitScreenClient::CGESplitScreenClient() : CAutoGameSystemPerFrame( "CGESpli
 	m_bMenuMouseHidden = false;
 	m_bApplyHostProfile = false;
 	m_bHostRenamed = false;
+	m_szHostNameSent[0] = '\0';
 	m_bHostChosen = false;
+	m_bHostProfileLocked = false;
+	m_bHostAccepted = false;
+	m_bHostFromHub = false;
 	m_bHostAppliedThisLevel = false;
 	m_flHidePanelsUntil = 0;
 	m_bTeamplaySynced = false;
@@ -473,7 +539,13 @@ void CGESplitScreenClient::LevelInitPostEntity()
 		LocalSlot_t &s = m_Slots[i];
 		s.menu = GESS_MENU_NONE;
 		s.angleResetSeen = -1;
-		if ( s.state == GESS_SLOT_JOINED || s.state == GESS_SLOT_JOINING )
+		s.vehicleSeen = 0;
+		if ( s.onLeave )
+		{
+			// Still on "Leave" when the game started: they don't join it
+			LeaveSlot( i );
+		}
+		else if ( s.state == GESS_SLOT_JOINED || s.state == GESS_SLOT_JOINING )
 		{
 			s.state = GESS_SLOT_JOINING;
 			s.joinSentTime = -1000.0f;	// send right away
@@ -522,6 +594,13 @@ int CGESplitScreenClient::GetSlotPad( int slot ) const
 	return m_iSlotPad[slot];
 }
 
+// Button names in a prompt for this player's controller (ge_splitscreen_gamepad.h)
+const char *GESS_SlotPadPrompt( const char *pszText, int slot, char *buf, int bufLen )
+{
+	const int pad = GESplitScreenClient() ? GESplitScreenClient()->GetSlotPad( slot ) : -1;
+	return GESS_PadPrompt( pszText, pad >= 0 ? GESSGamepads()->GetPadType( pad ) : GESS_PADTYPE_XBOX, buf, bufLen );
+}
+
 int CGESplitScreenClient::GetPadSlot( int pad ) const
 {
 	if ( pad < 0 )
@@ -537,6 +616,49 @@ int CGESplitScreenClient::GetPadSlot( int pad ) const
 bool CGESplitScreenClient::IsWaitingForHostPad() const
 {
 	return ges_ss_enable.GetBool() && ges_ss_host_pad.GetBool() && m_iSlotPad[0] < 0 && HasAnyPadConnected();
+}
+
+// Lobby: has this player accepted the profile they're on (A, the bottom face button)?
+// Player 1's acceptance is their lobby profile lock. Without a controller there's
+// nothing to press, so they count as accepted.
+bool CGESplitScreenClient::IsSlotProfileAccepted( int slot ) const
+{
+	if ( slot < 0 || slot >= GES_SS_MAX_PLAYERS || IsInGame() )
+		return true;
+	const int pad = m_iSlotPad[slot];
+	if ( pad < 0 || !GESSGamepads()->GetPad( pad ).connected )
+		return true;
+	if ( slot == 0 )
+		return m_bHostProfileLocked || m_bHostFromHub || m_bHostAccepted;	// (accepted once: not again when the menu reopens)
+	return m_Slots[slot].state == GESS_SLOT_EMPTY || m_Slots[slot].onLeave || m_Slots[slot].profileAccepted;
+}
+
+int CGESplitScreenClient::GetUnacceptedSlots( int *slots, int maxSlots ) const
+{
+	int n = 0;
+	if ( !ges_ss_enable.GetBool() )
+		return 0;
+	for ( int i = 0; i < GES_SS_MAX_PLAYERS; i++ )
+	{
+		if ( IsSlotProfileAccepted( i ) )
+			continue;
+		if ( slots && n < maxSlots )
+			slots[n] = i;
+		n++;
+	}
+	return n;
+}
+
+static ConVar ges_ss_input_lock( "ges_ss_input_lock", "1", FCVAR_ARCHIVE, "Split screen: 1 blocks every other input in the menus (mouse, keyboard, key bindings, other controllers) until a controller presses START and that player 1 accepts their profile with A." );
+
+bool CGESplitScreenClient::IsMenuInputLocked() const
+{
+	if ( !ges_ss_input_lock.GetBool() || !ges_ss_enable.GetBool() || IsInGame() )
+		return false;
+	if ( IsWaitingForHostPad() )
+		return true;	// Press START, Player One
+	const int pad = m_iSlotPad[0];
+	return pad >= 0 && GESSGamepads()->GetPad( pad ).connected && !m_bHostAccepted;
 }
 
 bool CGESplitScreenClient::HasSparePad() const
@@ -580,6 +702,10 @@ bool CGESplitScreenClient::ShouldBlockEnginePadButtons() const
 // only ever drives one player. Unplugged controllers free their player: player 1
 // goes back to keyboard and mouse until another controller presses a button, a
 // guest who is playing waits (idle) for the next spare controller.
+// In the menus player 1 is whoever presses START first ("Press START, Player One");
+// other buttons don't take player 1 there. In a match any button still does.
+static ConVar ges_ss_host_start( "ges_ss_host_start", "1", FCVAR_ARCHIVE, "Split screen: 1 means in the menus only START makes a controller player 1 (the Press START screen); 0: any button does." );
+
 static ConVar ges_ss_debug_pads( "ges_ss_debug_pads", "0", FCVAR_DONTRECORD, "Testing: log every controller button press and which player it belongs to." );
 
 void CGESplitScreenClient::UpdatePadAssignment()
@@ -649,6 +775,9 @@ void CGESplitScreenClient::UpdatePadAssignment()
 			// Another player's controller never drives player 1 mid-match.
 			if ( current > 0 && m_Slots[current].state != GESS_SLOT_EMPTY )
 				continue;
+			// In the menus it's START ("Press START, Player One")
+			if ( !bInGame && ges_ss_host_start.GetBool() && !state.WasPressed( GESS_PAD_START ) )
+				continue;
 			slot = 0;
 		}
 		else if ( current > 0 )
@@ -678,6 +807,11 @@ void CGESplitScreenClient::UpdatePadAssignment()
 			m_iSlotPad[current] = -1;
 		m_iSlotPad[slot] = pad;
 		m_bSlotHadPad[slot] = true;
+		if ( slot == 0 )
+		{
+			m_bHostAccepted = false;	// A new player 1 accepts their profile before anything else
+			m_bHostFromHub = false;
+		}
 		Msg( "Split screen: controller %d is player %d\n", pad + 1, slot + 1 );
 
 		// The press that claimed player 1 doesn't also click or open anything
@@ -717,6 +851,16 @@ GESSProfile_t *CGESplitScreenClient::GetSlotProfileForEdit( int slot )
 {
 	GESSProfile_t *p = GESSProfiles()->Get( m_Slots[slot].profile );
 	return p ? p : &m_GuestProfile[slot];
+}
+
+const char *CGESplitScreenClient::GetHostDisplayName() const
+{
+	if ( m_Slots[0].profile < 0 || !IsSplitMatch() )
+		return NULL;
+
+	static char s_szHostName[GES_SS_PROFILE_NAME_LEN];
+	GESS_CleanName( s_szHostName, sizeof( s_szHostName ), GetSlotName( 0 ) );
+	return s_szHostName[0] ? s_szHostName : NULL;
 }
 
 const char *CGESplitScreenClient::GetSlotName( int slot ) const
@@ -798,6 +942,15 @@ bool CGESplitScreenClient::IsSlotProfileInUse( int profile, int ignoreSlot ) con
 			return true;
 	}
 	return false;
+}
+
+bool CGESplitScreenClient::SetHostLobbyProfile( int profile )
+{
+	if ( IsInGame() || m_bHostProfileLocked || profile < 0 || profile >= GESSProfiles()->Count() || IsSlotProfileInUse( profile, 0 ) )
+		return false;
+	m_Slots[0].profile = profile;
+	m_Slots[0].profileChosen = true;
+	return true;
 }
 
 int CGESplitScreenClient::GetMenuProfileCount() const
@@ -1120,9 +1273,18 @@ bool CGESplitScreenClient::GetGuestView( int slot, Vector &origin, QAngle &angle
 		return true;
 	}
 
-	// Alive: networked position, local angles so aiming responds instantly
+	// Driving a vehicle: from the driver's seat, turning with it
+	if ( GESS_GuestVehicleView( pPlayer, m_Slots[slot].angles, origin, angles ) )
+		return true;
+
+	// Alive: networked position, local angles so aiming responds instantly.
+	// The eye height comes from the server's game movement (interpolated), so
+	// crouching eases down and up like it does for player 1.
 	const CViewVectors *pVV = g_pGameRules ? g_pGameRules->GetViewVectors() : NULL;
 	Vector offset = pVV ? ( ( pPlayer->GetFlags() & FL_DUCKING ) ? pVV->m_vDuckView : pVV->m_vView ) : Vector( 0, 0, 64 );
+	C_GEMPPlayer *pGEMP = ToGEMPPlayer( pPlayer );
+	if ( pGEMP && pGEMP->GetSplitViewZ() > 0.0f )
+		offset = Vector( 0, 0, pGEMP->GetSplitViewZ() );
 	origin = pPlayer->GetAbsOrigin() + offset;
 	angles = m_Slots[slot].angles;
 	return true;
@@ -1202,6 +1364,15 @@ void CGESplitScreenClient::Update( float frametime )
 			RestoreHostName();
 	}
 
+	// Player 1's profile name changed since it was sent (profile renamed, or the match
+	// state changed): tell the server again. On screen it follows by itself.
+	if ( m_bHostAppliedThisLevel && IsInGame() && C_BasePlayer::GetLocalPlayer() )
+	{
+		const char *pszHostName = GetHostDisplayName();
+		if ( Q_strcmp( pszHostName ? pszHostName : "", m_szHostNameSent ) )
+			SendHostCommand();
+	}
+
 	// Player 1 picks their profile / team with our menus: keep the game's own
 	// team and character menus out of the way meanwhile
 	if ( gViewPortInterface && IsInGame() && ( ShouldSuppressGameMenus() || m_Slots[0].menu == GESS_MENU_PROFILE || m_Slots[0].menu == GESS_MENU_TEAM || gpGlobals->realtime < m_flHidePanelsUntil ) )
@@ -1275,21 +1446,18 @@ void CGESplitScreenClient::Update( float frametime )
 		}
 	}
 
-	// In the Split Screen lobby, R3 recalibrates that controller's sticks (its card in
-	// the Players list shows how). R3 does nothing else there; in a match it's use (doors, buttons).
-	// (The menu panel can stay "open" behind a match, so check the menu is on screen and
-	// no match is being played.)
-	const bool bInMatch = engine->IsInGame() && !engine->IsLevelMainMenuBackground();
-	if ( GESS_IsSplitScreenMenuOpen() && enginevgui->IsGameUIVisible() && !bInMatch )
-	{
-		for ( int i = 0; i < GES_SS_MAX_PADS; i++ )
-		{
-			if ( GESSGamepads()->GetPad( i ).WasPressed( GESS_PAD_RSTICK ) )
-				GESSGamepads()->RecalibratePad( i );
-		}
-	}
+	// (The lobby's R3 stick check is gone: sticks are calibrated from the START menu's
+	// Controller page.)
 
 	UpdatePadAssignment();
+	// Each player's controller lights show their player number: PS4 / PS5 light bar
+	// colour, PS5 / Switch player lights (an Xbox 360 ring is Windows' XInput slot)
+	for ( int slot = 0; slot < GES_SS_MAX_PLAYERS; slot++ )
+	{
+		if ( slot > 0 && GetSlotState( slot ) == GESS_SLOT_EMPTY )
+			continue;
+		GESSGamepads()->SetPadPlayerLight( GetSlotPad( slot ), slot );
+	}
 	UpdateMenuPadNav( dt );
 	UpdatePadMouse( dt );
 	// Tell the server whether player 1 plays with a controller in this split screen
@@ -1336,7 +1504,7 @@ void CGESplitScreenClient::Update( float frametime )
 // as Options or Create Server keep the cursor (and the stick moves it): parts of
 // them can only be used with a pointer.
 //-----------------------------------------------------------------------------
-static ConVar ges_ss_menu_pad_nav( "ges_ss_menu_pad_nav", "1", FCVAR_ARCHIVE, "Player 1's controller drives the game's own menus (main menu, pause menu, dialogs): D-pad / left stick, A (Cross) to choose, B (Circle) to go back." );
+static ConVar ges_ss_menu_pad_nav( "ges_ss_menu_pad_nav", "1", FCVAR_ARCHIVE, "Player 1's controller drives the game's own menus (main menu, pause menu, dialogs): right stick to move, right trigger to choose, B (Circle) to go back." );
 static ConVar ges_ss_menu_hide_mouse( "ges_ss_menu_hide_mouse", "0", FCVAR_ARCHIVE, "1: while a controller is connected, hide the mouse cursor on the main menu and in the Split Screen menu, and ignore the mouse there." );
 
 // (windows.h renames these; the vgui methods are meant here)
@@ -1390,7 +1558,18 @@ static int GESS_MenuNavTarget()
 
 bool CGESplitScreenClient::ShouldHideMenuMouse() const
 {
-	if ( !ges_ss_menu_hide_mouse.GetBool() || !HasAnyPadConnected() || !engine->IsActiveApp() )
+	if ( !HasAnyPadConnected() || !engine->IsActiveApp() )
+		return false;
+	// The Split Screen menu (and its drop-down lists) driven with the controller: one
+	// gold box, no pointer, until the mouse moves (UpdateMenuPadNav)
+	if ( m_bMenuPadMode && GESS_IsSplitScreenMenuOpen() )
+		return true;
+	if ( !ges_ss_menu_hide_mouse.GetBool() )
+		return false;
+	if ( IsMenuInputLocked() )
+		return true;
+	// A drop-down list is open: the cursor shows to pick from it
+	if ( GESS_IsMenuDropdownOpen() )
 		return false;
 	if ( GESS_IsSplitScreenMenuOpen() )
 		return true;
@@ -1471,28 +1650,63 @@ static ConVar ges_ss_debug_menunav( "ges_ss_debug_menunav", "0", FCVAR_DONTRECOR
 
 void CGESplitScreenClient::UpdateMenuPadNav( float dt )
 {
-	// The mouse: hidden and parked in a corner where nothing can be clicked
+	// The mouse: hidden and parked near a corner where nothing can be clicked. (Not
+	// right in the corner: the mouse moving any way from there must show.)
+	int sw, sh;
+	vgui::surface()->GetScreenSize( sw, sh );
+	const int parkX = sw - 4, parkY = sh - 4;
+
+	// The Split Screen menu was driven with the controller and the mouse has moved: the
+	// pointer comes back, on the gold box (so the mouse carries on from there)
+	if ( m_bMenuPadMode && !GESS_IsSplitScreenMenuOpen() )
+		m_bMenuPadMode = false;
+	if ( m_bMenuPadMode && m_bMouseParked )
+	{
+		int cx, cy;
+		vgui::input()->GetCursorPos( cx, cy );
+		if ( abs( cx - parkX ) > 1 || abs( cy - parkY ) > 1 )	// (a pixel of rounding isn't the mouse)
+		{
+			m_bMenuPadMode = false;
+			int fx, fy;
+			if ( GESS_GetMenuFocusPoint( fx, fy ) )
+			{
+				vgui::input()->SetCursorPos( fx, fy );
+				if ( g_InputInternal )
+					g_InputInternal->InternalCursorMoved( fx, fy );
+			}
+		}
+	}
+
 	m_bMenuMouseHidden = ShouldHideMenuMouse();
 	if ( m_bMenuMouseHidden )
 	{
-		int w, h;
-		vgui::surface()->GetScreenSize( w, h );
 		int cx, cy;
 		vgui::input()->GetCursorPos( cx, cy );
-		if ( cx != w - 1 || cy != h - 1 )
+		if ( cx != parkX || cy != parkY )
 		{
-			vgui::input()->SetCursorPos( w - 1, h - 1 );
+			vgui::input()->SetCursorPos( parkX, parkY );
 			if ( g_InputInternal )
-				g_InputInternal->InternalCursorMoved( w - 1, h - 1 );
+				g_InputInternal->InternalCursorMoved( parkX, parkY );
 		}
 		vgui::surface()->SetCursor( vgui::dc_none );
 	}
+	else if ( m_bCursorWarpPending )
+	{
+		// Shown again for a drop-down list: start on it
+		vgui::input()->SetCursorPos( m_iCursorWarpX, m_iCursorWarpY );
+		if ( g_InputInternal )
+			g_InputInternal->InternalCursorMoved( m_iCursorWarpX, m_iCursorWarpY );
+		m_flCursorX = m_iCursorWarpX;
+		m_flCursorY = m_iCursorWarpY;
+	}
+	m_bCursorWarpPending = m_bCursorWarpPending && m_bMenuMouseHidden;
+	m_bMouseParked = m_bMenuMouseHidden;
 
 	static const int s_DirKeys[4] = { KEY_XBUTTON_UP, KEY_XBUTTON_DOWN, KEY_XBUTTON_LEFT, KEY_XBUTTON_RIGHT };
 	const int padIndex = GetSlotPad( 0 );
 	const GESSPadState_t &pad = GESSGamepads()->GetPad( padIndex );
 	const bool bActive = ges_ss_menu_pad_nav.GetBool() && g_InputInternal && enginevgui->IsGameUIVisible() &&
-		!GESS_IsSplitScreenMenuOpen() && padIndex >= 0 && pad.connected;
+		!GESS_IsSplitScreenMenuOpen() && padIndex >= 0 && pad.connected && !IsMenuInputLocked();
 
 	if ( !bActive || padIndex != m_iMenuNavPad )
 	{
@@ -1510,14 +1724,11 @@ void CGESplitScreenClient::UpdateMenuPadNav( float dt )
 		return;
 	}
 
-	// Direction: D-pad, else the left stick
-	int dir = -1;
-	if ( pad.IsDown( GESS_PAD_DPAD_UP ) )			dir = 0;
-	else if ( pad.IsDown( GESS_PAD_DPAD_DOWN ) )	dir = 1;
-	else if ( pad.IsDown( GESS_PAD_DPAD_LEFT ) )	dir = 2;
-	else if ( pad.IsDown( GESS_PAD_DPAD_RIGHT ) )	dir = 3;
-	else if ( fabsf( pad.ly ) >= 0.6f && fabsf( pad.ly ) >= fabsf( pad.lx ) )	dir = pad.ly > 0 ? 0 : 1;
-	else if ( fabsf( pad.lx ) >= 0.6f )			dir = pad.lx < 0 ? 2 : 3;
+	// Direction: the right stick only (not the d-pad). Where the mouse cursor shows
+	// (a dialog), the right stick moves the cursor and the right trigger clicks
+	// (UpdatePadMouse), so only B is sent from here.
+	const bool bCursorMode = !m_bMenuMouseHidden && ges_ss_padmouse.GetBool();
+	int dir = bCursorMode ? -1 : GESS_MenuStickDir( pad );
 
 	const float now = gpGlobals->realtime;
 	if ( dir != m_iMenuNavDir )
@@ -1538,8 +1749,8 @@ void CGESplitScreenClient::UpdateMenuPadNav( float dt )
 		m_flMenuNavRepeat = now + 0.12f;
 	}
 
-	// A / Cross chooses, B / Circle goes back
-	const bool bA = pad.IsDown( GESS_PAD_A ), bB = pad.IsDown( GESS_PAD_B );
+	// The right trigger chooses (sent as A), B / Circle goes back
+	const bool bA = !bCursorMode && pad.IsDown( GESS_PAD_RT ), bB = pad.IsDown( GESS_PAD_B );
 	if ( bA != m_bMenuNavADown )
 	{
 		SendMenuKey( KEY_XBUTTON_A, bA );
@@ -1651,8 +1862,9 @@ void CGESplitScreenClient::UpdatePadMouse( float dt )
 	const GESSPadState_t &pad = GESSGamepads()->GetPad( GetSlotPad( 0 ) );
 	// (not where the mouse is hidden: the menus there are driven like a console's)
 	// (nor while player 1's START menu has the cursor: the controller drives that menu itself)
+	// (nor in the Split Screen menu: its gold box is moved instead, and the pointer hides)
 	const bool bCursor = ges_ss_padmouse.GetBool() && pad.connected && vgui::surface()->IsCursorVisible() && !m_bMenuMouseHidden &&
-		!WantsMenuMouse();
+		!WantsMenuMouse() && !IsMenuInputLocked() && !GESS_IsSplitScreenMenuOpen();
 
 	if ( !bCursor )
 	{
@@ -1678,11 +1890,9 @@ void CGESplitScreenClient::UpdatePadMouse( float dt )
 		m_bCursorWasVisible = true;
 	}
 
-	// A stick moves the cursor, with a curve for fine control: the right one where
-	// the left stick moves through the game's menus (UpdateMenuPadNav), else either
-	const bool bLeftNavigates = m_iMenuNavPad >= 0;
-	float sx = clamp( ( bLeftNavigates ? 0.0f : pad.lx ) + pad.rx, -1.0f, 1.0f );
-	float sy = clamp( ( bLeftNavigates ? 0.0f : pad.ly ) + pad.ry, -1.0f, 1.0f );
+	// The right stick moves the cursor, with a curve for fine control
+	float sx = clamp( pad.rx, -1.0f, 1.0f );
+	float sy = clamp( pad.ry, -1.0f, 1.0f );
 	sx *= fabsf( sx );
 	sy *= fabsf( sy );
 
@@ -1710,14 +1920,14 @@ void CGESplitScreenClient::UpdatePadMouse( float dt )
 	if ( !g_InputInternal )
 		return;
 
-	// The trigger is the left mouse button
-	if ( pad.WasPressed( GESS_PAD_RT ) && !m_bPadMouseDown )
+	// The trigger, or the bottom face button (A / Cross), is the left mouse button
+	if ( ( pad.WasPressed( GESS_PAD_RT ) || pad.WasPressed( GESS_PAD_A ) ) && !m_bPadMouseDown )
 	{
 		m_bPadMouseDown = true;
 		g_InputInternal->SetMouseCodeState( MOUSE_LEFT, vgui::BUTTON_PRESSED );
 		g_InputInternal->InternalMousePressed( MOUSE_LEFT );
 	}
-	else if ( !pad.IsDown( GESS_PAD_RT ) && m_bPadMouseDown )
+	else if ( !pad.IsDown( GESS_PAD_RT ) && !pad.IsDown( GESS_PAD_A ) && m_bPadMouseDown )
 	{
 		m_bPadMouseDown = false;
 		g_InputInternal->SetMouseCodeState( MOUSE_LEFT, vgui::BUTTON_RELEASED );
@@ -1734,10 +1944,12 @@ void CGESplitScreenClient::UpdateSlot( int slot, float dt )
 	// ---- Not in a game: guests can get ready from the menus ("lobby") ----
 	if ( !bInGame )
 	{
-		// Profiles are chosen here, in the menus: LB / RB rotate through the
+		// Profiles are chosen here, in the menus: d-pad left / right rotate through the
 		// profiles (and Guest) nobody else is using. Player 1 is always in; the
-		// others press START to join (and again to leave).
-		const int dir = pad.connected ? ( pad.WasPressed( GESS_PAD_RB ) ? 1 : ( pad.WasPressed( GESS_PAD_LB ) ? -1 : 0 ) ) : 0;
+		// others press START to join. After Guest the others also get "Leave":
+		// it looks like a profile but isn't one (nothing is saved or locked for
+		// it), and A on it takes them out of the lobby.
+		const int dir = pad.connected ? ( pad.WasPressed( GESS_PAD_DPAD_RIGHT ) ? 1 : ( pad.WasPressed( GESS_PAD_DPAD_LEFT ) ? -1 : 0 ) ) : 0;
 
 		if ( slot == 0 )
 		{
@@ -1745,10 +1957,22 @@ void CGESplitScreenClient::UpdateSlot( int slot, float dt )
 			// like everyone else (the first free one)
 			if ( s.profile < 0 && !s.profileChosen )
 				s.profile = NextFreeProfile( slot, -1 );
-			if ( dir )
+			// (not once their profile is locked in: see LockHostLobbyProfile)
+			if ( dir && !m_bHostProfileLocked )
 			{
 				s.profile = CycleProfile( slot, s.profile, dir );
 				s.profileChosen = true;
+			}
+			// A (the bottom face button) accepts the profile: it's locked in, and
+			// player 1 can move on from the Profiles page (A does nothing else in
+			// the menus: they're driven with the right stick and RT)
+			else if ( pad.connected && pad.WasPressed( GESS_PAD_A ) && ( !m_bHostProfileLocked || !m_bHostAccepted ) && GESS_IsLobbyPickerShown() )
+			{
+				s.profileChosen = true;
+				LockHostLobbyProfile();
+				m_bHostAccepted = true;	// Ends IsMenuInputLocked
+				m_iHostAcceptFrame = gpGlobals->framecount;
+				Msg( "Split screen: player 1 accepted their profile\n" );
 			}
 			return;
 		}
@@ -1756,25 +1980,62 @@ void CGESplitScreenClient::UpdateSlot( int slot, float dt )
 		if ( !pad.connected )
 			return;
 
+		// Nobody joins (or changes anything) until player 1 has taken control and
+		// accepted their profile
+		if ( IsMenuInputLocked() )
+			return;
+
 		// (any slot: players per display follows the players who joined here, so it
 		// can't also decide who may join, or only player 1 could ever be in)
 		if ( pad.WasPressed( GESS_PAD_START ) && ( slot < GES_SS_MAX_PLAYERS || s.state != GESS_SLOT_EMPTY ) )
 		{
+			// START only joins: leaving is the "Leave" entry
 			if ( s.state == GESS_SLOT_EMPTY )
 			{
 				// Ready up with the first profile nobody else is using
 				s.profile = NextFreeProfile( slot, -1 );
+				s.onLeave = false;
+				s.profileAccepted = false;	// A accepts it (below)
 				s.state = GESS_SLOT_JOINING;
 				s.joinSentTime = -1000.0f;
 			}
-			else
+		}
+		else if ( s.state != GESS_SLOT_EMPTY )
+		{
+			if ( s.onLeave && pad.WasPressed( GESS_PAD_RT ) )
 			{
 				LeaveSlot( slot );
 			}
-		}
-		else if ( dir && s.state != GESS_SLOT_EMPTY )
-		{
-			s.profile = CycleProfile( slot, s.profile, dir );
+			else if ( !dir && !s.onLeave && pad.WasPressed( GESS_PAD_A ) )
+			{
+				// A (the bottom face button) accepts the profile shown
+				if ( !s.profileAccepted )
+					Msg( "Split screen: player %d accepted their profile\n", slot + 1 );
+				s.profileAccepted = true;
+			}
+			else if ( dir && s.onLeave )
+			{
+				// Off "Leave": d-pad right on to the first free profile, left back to Guest
+				s.profileAccepted = false;
+				s.onLeave = false;
+				s.profile = dir > 0 ? CycleProfile( slot, -1, 1 ) : -1;
+			}
+			else if ( dir )
+			{
+				// Another profile: it has to be accepted again
+				s.profileAccepted = false;
+				// "Leave" sits between Guest (the last entry) and the first profile
+				const int next = CycleProfile( slot, s.profile, dir );
+				if ( ( dir > 0 && s.profile < 0 ) || ( dir < 0 && next < 0 && ( s.profile >= 0 || next == s.profile ) ) )
+				{
+					s.onLeave = true;
+					s.profile = -1;		// holds no profile, so others can pick it
+				}
+				else
+				{
+					s.profile = next;
+				}
+			}
 		}
 		return;
 	}
@@ -1845,6 +2106,18 @@ void CGESplitScreenClient::UpdateSlot( int slot, float dt )
 			s.angles[ROLL] = 0;
 			s.angleResetSeen = pGuest->GetSplitAngleReset();
 		}
+
+		// Got into a vehicle: its angles are relative to it from now on, so look
+		// ahead (HL2 does this for the player when they sit down). Getting out,
+		// the server sets our angles again.
+		C_BaseAnimating *pVehicle = GESS_VehicleOf( pGuest );
+		const int iVehicle = pVehicle ? pVehicle->entindex() : 0;
+		if ( iVehicle != s.vehicleSeen )
+		{
+			if ( iVehicle )
+				GESS_VehicleForward( pGuest, s.angles );
+			s.vehicleSeen = iVehicle;
+		}
 	}
 
 	// Before the match: taking screens (UpdatePregame)
@@ -1867,6 +2140,7 @@ void CGESplitScreenClient::UpdateSlot( int slot, float dt )
 		{
 			// Join straight away with the next free profile (no picker)
 			s.profile = NextFreeProfile( slot, -1 );
+			s.profileAccepted = true;	// (accepting is only for the menus' lobby)
 			s.state = GESS_SLOT_JOINING;
 			SendJoin( slot );
 		}
@@ -2029,6 +2303,24 @@ const char *GESS_SuicideLabel()
 	return s_szLabel;
 }
 
+// Pause game on the Scores page: the engine's own pause (setpause / unpause, as on a
+// listen server with sv_pausable 1). Every player's START menu is read on this PC
+// (our client runs while the server is paused), so any of them can resume it.
+bool CGESplitScreenClient::IsMatchPaused() const
+{
+	return engine->IsInGame() && engine->IsPaused();
+}
+
+void CGESplitScreenClient::SetMatchPaused( bool bPaused )
+{
+	if ( !engine->IsInGame() || bPaused == engine->IsPaused() )
+		return;
+	if ( bPaused )
+		engine->ClientCmd_Unrestricted( "sv_pausable 1\nsetpause\n" );
+	else
+		engine->ClientCmd_Unrestricted( "unpause\n" );
+}
+
 bool CGESplitScreenClient::CanSlotSuicide( int slot ) const
 {
 	C_BasePlayer *pPlayer = GetSlotPlayer( slot );
@@ -2043,6 +2335,9 @@ void CGESplitScreenClient::AnswerGameMenuConfirm( int slot, bool bYes )
 	s.menuConfirm = GESS_CONFIRM_NONE;
 	if ( !bYes )
 		return;
+
+	// Nothing below can happen while the match is paused
+	SetMatchPaused( false );
 
 	if ( what == GESS_CONFIRM_SUICIDE )
 	{
@@ -2073,7 +2368,7 @@ void CGESplitScreenClient::AnswerGameMenuConfirm( int slot, bool bYes )
 	}
 }
 
-// The page's action (A or the right trigger)
+// The page's action (A)
 void CGESplitScreenClient::ActivateGameMenuPage( int slot )
 {
 	LocalSlot_t &s = m_Slots[slot];
@@ -2085,9 +2380,18 @@ void CGESplitScreenClient::ActivateGameMenuPage( int slot )
 
 	switch ( s.menuSel )
 	{
+	case GESS_GAMEPAGE_LEADERBOARD:
+		// Play closes the menu; Pause game pauses (or resumes) the match for everyone
+		if ( s.menuSub == GESS_SCOREBTN_PAUSE )
+			SetMatchPaused( !IsMatchPaused() );
+		else
+			s.menu = GESS_MENU_NONE;
+		break;
+
 	case GESS_GAMEPAGE_TEAM:
 		if ( IsTeamplay() )
 		{
+			SetMatchPaused( false );
 			// Swap to the other team: respawns at once, no suicide or lost point
 			C_BasePlayer *pPlayer = GetSlotPlayer( slot );
 			const int current = pPlayer ? pPlayer->GetTeamNumber() : s.team;
@@ -2113,30 +2417,56 @@ void CGESplitScreenClient::ActivateGameMenuPage( int slot )
 	}
 }
 
-// START in a match: the leaderboard, with more pages to the left and right
-// (swap team, exit / commit suicide). START or B closes it. The game carries on.
+// START in a match: the Scores page, with more pages either side (swap team,
+// controller, exit / commit suicide). This menu alone is driven with the d-pad and
+// face buttons: LB / RB change page, d-pad up / down choose, left / right move
+// between side-by-side buttons or change a Controller page setting, A selects, B
+// backs out / closes, START closes. Its presses don't reach the game meanwhile. The other menus keep
+// the right stick and right trigger.
 void CGESplitScreenClient::UpdateGameMenu( int slot, const GESSPadState_t &pad, float dt )
 {
 	LocalSlot_t &s = m_Slots[slot];
 	if ( !IsGameMenuPageAvailable( s.menuSel ) )
 		CycleGameMenuPage( slot, 1 );
 
-	int vdir = 0;
-	if ( pad.WasPressed( GESS_PAD_DPAD_UP ) )
-		vdir = -1;
-	else if ( pad.WasPressed( GESS_PAD_DPAD_DOWN ) )
-		vdir = 1;
-	const bool bStickUpDown = fabsf( pad.ly ) > 0.6f && fabsf( pad.lx ) < 0.3f;
+	// The d-pad: a press moves once, holding it repeats after a moment
+	int vdir = 0, hdir = 0;
+	if ( pad.WasPressed( GESS_PAD_DPAD_UP ) )			vdir = -1;
+	else if ( pad.WasPressed( GESS_PAD_DPAD_DOWN ) )	vdir = 1;
+	else if ( pad.WasPressed( GESS_PAD_DPAD_LEFT ) )	hdir = -1;
+	else if ( pad.WasPressed( GESS_PAD_DPAD_RIGHT ) )	hdir = 1;
+	if ( vdir || hdir )
+		s.menuRepeatTime = GESS_MENU_REPEAT * 2.5f;
+	else if ( pad.IsDown( GESS_PAD_DPAD_UP ) || pad.IsDown( GESS_PAD_DPAD_DOWN ) || pad.IsDown( GESS_PAD_DPAD_LEFT ) || pad.IsDown( GESS_PAD_DPAD_RIGHT ) )
+	{
+		s.menuRepeatTime -= dt;
+		if ( s.menuRepeatTime <= 0 )
+		{
+			if ( pad.IsDown( GESS_PAD_DPAD_UP ) )			vdir = -1;
+			else if ( pad.IsDown( GESS_PAD_DPAD_DOWN ) )	vdir = 1;
+			else if ( pad.IsDown( GESS_PAD_DPAD_LEFT ) )	hdir = -1;
+			else											hdir = 1;
+			s.menuRepeatTime = GESS_MENU_REPEAT;
+		}
+	}
+	else
+	{
+		s.menuRepeatTime = 0;
+	}
+	const bool bA = pad.WasPressed( GESS_PAD_A );
+	// LB / RB: previous / next page (the d-pad's left / right no longer change page)
+	const int pdir = pad.WasPressed( GESS_PAD_RB ) ? 1 : ( pad.WasPressed( GESS_PAD_LB ) ? -1 : 0 );
 
-	// A confirmation box: up / down between Cancel and Confirm, A answers, B cancels
+	// A confirmation box: up / down (or left / right) between Cancel and Confirm, A
+	// answers, B cancels
 	if ( s.menuConfirm != GESS_CONFIRM_NONE )
 	{
 		if ( vdir )
-			s.menuConfirmSel = 1 - s.menuConfirmSel;
-		else if ( bStickUpDown )
-			s.menuConfirmSel = pad.ly > 0 ? 0 : 1;	// up: Cancel, down: Confirm
+			s.menuConfirmSel = vdir < 0 ? 0 : 1;	// up: Cancel, down: Confirm
+		else if ( hdir )
+			s.menuConfirmSel = hdir < 0 ? 0 : 1;	// left: Cancel, right: Confirm
 
-		if ( pad.WasPressed( GESS_PAD_A ) || pad.WasPressed( GESS_PAD_RT ) )
+		if ( bA )
 			AnswerGameMenuConfirm( slot, s.menuConfirmSel == 1 );
 		else if ( pad.WasPressed( GESS_PAD_B ) )
 			AnswerGameMenuConfirm( slot, false );
@@ -2150,45 +2480,30 @@ void CGESplitScreenClient::UpdateGameMenu( int slot, const GESSPadState_t &pad, 
 		return;
 	}
 
+	// LB / RB change page (not while Calibrate Sticks is open: it's left with Done / Back)
+	if ( pdir && !( s.menuSel == GESS_GAMEPAGE_CONTROLLER && s.calOpen ) )
+	{
+		CycleGameMenuPage( slot, pdir );
+		GESSGamepads()->ConsumeEdges( GetSlotPad( slot ) );
+		return;
+	}
+
 	// The Controller page's settings and its Calibrate Sticks screen
-	if ( UpdateControllerPage( slot, pad, vdir, dt ) )
+	if ( UpdateControllerPage( slot, pad, vdir, hdir ) )
 	{
 		GESSGamepads()->ConsumeEdges( GetSlotPad( slot ) );
 		return;
 	}
 
-	// Left / right: next page (d-pad or left stick, with repeat)
-	int dir = 0;
-	if ( pad.WasPressed( GESS_PAD_DPAD_LEFT ) )
-		dir = -1;
-	else if ( pad.WasPressed( GESS_PAD_DPAD_RIGHT ) )
-		dir = 1;
-	else if ( fabsf( pad.lx ) > 0.5f )
-	{
-		s.menuRepeatTime -= dt;
-		if ( s.menuRepeatTime <= 0 )
-		{
-			dir = pad.lx > 0 ? 1 : -1;
-			s.menuRepeatTime = GESS_MENU_REPEAT * 1.5f;
-		}
-	}
-	else
-	{
-		s.menuRepeatTime = 0;
-	}
-	if ( dir )
-		CycleGameMenuPage( slot, dir );
+	// Up / down between the page's buttons: Scores' Play / Pause game (side by side,
+	// so left / right move between them too), Exit's Exit game / Commit Suicide.
+	// Elsewhere left / right do nothing.
+	if ( s.menuSel == GESS_GAMEPAGE_LEADERBOARD && ( vdir || hdir ) )
+		s.menuSub = hdir ? ( hdir < 0 ? GESS_SCOREBTN_PLAY : GESS_SCOREBTN_PAUSE ) : ( s.menuSub + vdir + GESS_SCOREBTN_COUNT ) % GESS_SCOREBTN_COUNT;
+	else if ( s.menuSel == GESS_GAMEPAGE_EXIT && vdir )
+		s.menuSub = ( s.menuSub + vdir + GESS_EXITBTN_COUNT ) % GESS_EXITBTN_COUNT;
 
-	// Exit page: up / down between Exit game and Commit Suicide under it
-	if ( s.menuSel == GESS_GAMEPAGE_EXIT )
-	{
-		if ( vdir )
-			s.menuSub = ( s.menuSub + vdir + GESS_EXITBTN_COUNT ) % GESS_EXITBTN_COUNT;
-		else if ( bStickUpDown )
-			s.menuSub = pad.ly > 0 ? GESS_EXITBTN_EXIT : GESS_EXITBTN_SUICIDE;
-	}
-
-	if ( pad.WasPressed( GESS_PAD_A ) || pad.WasPressed( GESS_PAD_RT ) )
+	if ( bA )
 		ActivateGameMenuPage( slot );
 	else if ( pad.WasPressed( GESS_PAD_B ) || pad.WasPressed( GESS_PAD_START ) )
 		s.menu = GESS_MENU_NONE;
@@ -2259,9 +2574,9 @@ void CGESplitScreenClient::OnMenuMouse( int hit, int arg, bool bClick, float fra
 		break;
 
 	case GESS_MENUHIT_BUTTON:
-		if ( s.menuConfirm != GESS_CONFIRM_NONE || s.menuSel != GESS_GAMEPAGE_EXIT )
+		if ( s.menuConfirm != GESS_CONFIRM_NONE || ( s.menuSel != GESS_GAMEPAGE_EXIT && s.menuSel != GESS_GAMEPAGE_LEADERBOARD ) )
 			break;
-		s.menuSub = clamp( arg, 0, GESS_EXITBTN_COUNT - 1 );	// Pointing at it highlights it
+		s.menuSub = clamp( arg, 0, ( s.menuSel == GESS_GAMEPAGE_EXIT ? GESS_EXITBTN_COUNT : GESS_SCOREBTN_COUNT ) - 1 );	// Pointing at it highlights it
 		if ( bClick )
 			ActivateGameMenuPage( 0 );
 		break;
@@ -2373,7 +2688,7 @@ void CGESplitScreenClient::SetCalDeadzone( int slot, int stick, float inner )
 	GESSGamepads()->SetStickDeadzone( s.calPad, stick, floorf( inner * 100.0f + 0.5f ) / 100.0f );
 }
 
-bool CGESplitScreenClient::UpdateControllerPage( int slot, const GESSPadState_t &pad, int vdir, float dt )
+bool CGESplitScreenClient::UpdateControllerPage( int slot, const GESSPadState_t &pad, int vdir, int hdir )
 {
 	LocalSlot_t &s = m_Slots[slot];
 	if ( s.menuSel != GESS_GAMEPAGE_CONTROLLER )
@@ -2386,42 +2701,19 @@ bool CGESplitScreenClient::UpdateControllerPage( int slot, const GESSPadState_t 
 	if ( s.calOpen && s.calPad != GetSlotPad( slot ) )
 		CloseCalibrate( slot, true );
 
-	// On the title row left / right change page as usual; down goes into the settings
+	// On the title row (LB / RB change page, as on every page) down goes into the settings
 	if ( !s.calOpen && s.ctrlRow == GESS_CTRLROW_PAGE )
 	{
-		if ( vdir > 0 || ( pad.ly < -0.6f && fabsf( pad.lx ) < 0.3f ) )
+		if ( vdir > 0 )
 		{
 			s.ctrlRow = GESS_CTRLROW_INVERT;
-			s.menuRepeatTime = GESS_MENU_REPEAT;
 			return true;
 		}
 		return false;
 	}
 
-	// Left stick up / down / left / right with repeat, as well as the d-pad
-	int hdir = pad.WasPressed( GESS_PAD_DPAD_LEFT ) ? -1 : ( pad.WasPressed( GESS_PAD_DPAD_RIGHT ) ? 1 : 0 );
-	if ( !vdir && !hdir )
-	{
-		const bool bV = fabsf( pad.ly ) > 0.5f && fabsf( pad.ly ) >= fabsf( pad.lx );
-		const bool bH = fabsf( pad.lx ) > 0.5f && fabsf( pad.lx ) > fabsf( pad.ly );
-		if ( bV || bH )
-		{
-			s.menuRepeatTime -= dt;
-			if ( s.menuRepeatTime <= 0 )
-			{
-				if ( bV )
-					vdir = pad.ly > 0 ? -1 : 1;
-				else
-					hdir = pad.lx > 0 ? 1 : -1;
-				s.menuRepeatTime = GESS_MENU_REPEAT;
-			}
-		}
-		else
-		{
-			s.menuRepeatTime = 0;
-		}
-	}
-	const bool bA = pad.WasPressed( GESS_PAD_A ) || pad.WasPressed( GESS_PAD_RT );
+	// The d-pad (UpdateGameMenu): up / down choose, left / right change a value
+	const bool bA = pad.WasPressed( GESS_PAD_A );
 
 	if ( s.calOpen )
 	{
@@ -2479,18 +2771,14 @@ void CGESplitScreenClient::UpdateMenu( int slot, const GESSPadState_t &pad, floa
 	if ( count <= 0 )
 		return;
 
-	// Navigation with the d-pad or left stick (with auto repeat)
+	// Navigation with the right stick (with auto repeat)
 	int move = 0;
-	if ( pad.WasPressed( GESS_PAD_DPAD_UP ) )
-		move = -1;
-	else if ( pad.WasPressed( GESS_PAD_DPAD_DOWN ) )
-		move = 1;
-	else if ( fabsf( pad.ly ) > 0.5f )
+	if ( fabsf( pad.ry ) > 0.5f )
 	{
 		s.menuRepeatTime -= dt;
 		if ( s.menuRepeatTime <= 0 )
 		{
-			move = pad.ly > 0 ? -1 : 1;
+			move = pad.ry > 0 ? -1 : 1;
 			s.menuRepeatTime = GESS_MENU_REPEAT;
 		}
 	}
@@ -2503,7 +2791,7 @@ void CGESplitScreenClient::UpdateMenu( int slot, const GESSPadState_t &pad, floa
 		s.menuSel = ( s.menuSel + move + count ) % count;
 	s.menuSel = clamp( s.menuSel, 0, count - 1 );
 
-	const bool bConfirm = pad.WasPressed( GESS_PAD_A );
+	const bool bConfirm = pad.WasPressed( GESS_PAD_RT );
 	const bool bBack = pad.WasPressed( GESS_PAD_B ) || pad.WasPressed( GESS_PAD_START );
 
 	if ( s.menu == GESS_MENU_PROFILE )
@@ -2680,7 +2968,7 @@ void CGESplitScreenClient::ApplyHostChoice()
 	// have to pick one again (forced team changes, round restarts)
 	const GESSProfile_t &p = GetSlotProfileData( 0 );
 	const char *character = p.character[0] ? p.character : CHAR_RANDOM_IDENT;
-	engine->ServerCmd( VarArgs( "%s 1 %s\n", GES_SS_CMD_HOST, character ) );
+	SendHostCommand();
 
 	if ( bJoin )
 		engine->ServerCmd( VarArgs( "jointeam %d\n", team ) );
@@ -2693,6 +2981,18 @@ void CGESplitScreenClient::ApplyHostChoice()
 			character = CHAR_RANDOM_IDENT;
 	}
 	engine->ServerCmd( VarArgs( "joinclass %s\n", character ) );
+}
+
+void CGESplitScreenClient::SendHostCommand()
+{
+	const GESSProfile_t &p = GetSlotProfileData( 0 );
+	const char *character = p.character[0] ? p.character : CHAR_RANDOM_IDENT;
+	const char *pszName = GetHostDisplayName();
+	Q_strncpy( m_szHostNameSent, pszName ? pszName : "", sizeof( m_szHostNameSent ) );
+	if ( pszName )
+		engine->ServerCmd( VarArgs( "%s 1 %s \"%s\"\n", GES_SS_CMD_HOST, character, pszName ) );
+	else
+		engine->ServerCmd( VarArgs( "%s 1 %s\n", GES_SS_CMD_HOST, character ) );	// own name
 }
 
 void CGESplitScreenClient::SendJoin( int slot )
@@ -2717,39 +3017,24 @@ void CGESplitScreenClient::LeaveSlot( int slot )
 	s.state = GESS_SLOT_EMPTY;
 	s.menu = GESS_MENU_NONE;
 	s.profile = -1;
+	s.onLeave = false;
+	s.profileAccepted = true;
 	s.team = 0;
 	s.calOpen = false;
 	m_GuestProfile[slot] = CGESSProfiles::DefaultProfile();	// A Guest's look settings go with them
 	m_bSlotHadPad[slot] = m_iSlotPad[slot] >= 0;
 	s.angleResetSeen = -1;
+	s.vehicleSeen = 0;
 	s.pendingCycle = 0;
 }
 
 void CGESplitScreenClient::ApplyHostProfile()
 {
-	// Guest profile: play under their own name
-	if ( m_Slots[0].profile < 0 )
-	{
-		if ( m_bHostRenamed || ges_ss_host_renamed.GetBool() )
-			RestoreHostName();
-		return;
-	}
-
-	const GESSProfile_t &p = GetSlotProfileData( 0 );
-
-	// Remember player 1's own name the first time it's replaced
-	if ( !m_bHostRenamed && !ges_ss_host_renamed.GetBool() )
-	{
-		static ConVarRef name( "name" );
-		if ( name.IsValid() )
-			ges_ss_host_realname.SetValue( name.GetString() );
-	}
-	m_bHostRenamed = true;
-	ges_ss_host_renamed.SetValue( 1 );
-
-	char szName[GES_SS_PROFILE_NAME_LEN];
-	GESS_CleanName( szName, sizeof( szName ), p.name );
-	engine->ClientCmd_Unrestricted( VarArgs( "name \"%s\"\n", szName ) );
+	// Player 1's profile name no longer goes in the "name" cvar (this engine ignores
+	// it): it's shown through GetHostDisplayName and sent with ges_ss_host. Anyone
+	// left renamed by an older build gets their own name back.
+	if ( m_bHostRenamed || ges_ss_host_renamed.GetBool() )
+		RestoreHostName();
 }
 
 //-----------------------------------------------------------------------------
@@ -2841,12 +3126,16 @@ void CGESplitScreenClient::PregameClaim( int pad )
 	const int slot = m_iPregameSlot;
 	const int owner = GetPadSlot( pad );
 
-	// A controller already playing can't take a second screen. Player 1's screen
-	// belongs to player 1's controller (or any controller if they have none).
+	// A controller already playing can't take a second screen. Any other controller
+	// can take the screen on offer, player 1's included (first come, first served):
+	// whoever takes screen 1 drives the main player (view, HUD, input and name), and
+	// player 1's old controller takes whichever screen is free after that.
 	if ( owner >= 0 && m_bPregameJoined[owner] )
 		return;
-	if ( slot == 0 && m_iSlotPad[0] >= 0 && owner != 0 )
-		return;
+
+	// Screen 1 taken by another controller than the one player 1 had: player 1's
+	// profile isn't theirs, it stays free for player 1's controller
+	const bool bNewHostPad = ( slot == 0 && m_iSlotPad[0] >= 0 && owner != 0 );
 
 	if ( owner >= 0 && owner != slot )
 		m_iSlotPad[owner] = -1;
@@ -2854,13 +3143,38 @@ void CGESplitScreenClient::PregameClaim( int pad )
 	m_bSlotHadPad[slot] = true;
 	GESSGamepads()->ConsumeEdges( pad );
 
+	// A free profile that no other controller still waiting for a screen picked in the menus
+	auto FreeProfile = [&]() -> int
+	{
+		const int count = GetMenuProfileCount();
+		for ( int e = 0; e < count; e++ )
+		{
+			const int idx = GetMenuProfileIndex( e );
+			if ( idx < 0 )
+				return idx;	// Guest
+			if ( IsSlotProfileInUse( idx, slot ) )
+				continue;
+			bool bWanted = false;
+			for ( int p = 0; p < GES_SS_MAX_PADS && p < GES_SS_MAX_PLAYERS && !bWanted; p++ )
+			{
+				if ( p == pad || m_iPregameProfile[p] != idx || !GESSGamepads()->GetPad( p ).connected )
+					continue;
+				const int pSlot = GetPadSlot( p );
+				bWanted = pSlot < 0 || !m_bPregameJoined[pSlot];
+			}
+			if ( !bWanted )
+				return idx;
+		}
+		return -1;
+	};
+
 	// Their profile from the menus, if nobody has taken it meanwhile
 	LocalSlot_t &s = m_Slots[slot];
 	const int wanted = m_iPregameProfile[pad];
 	if ( wanted >= -1 && !IsSlotProfileInUse( wanted, slot ) )
 		s.profile = wanted;
-	else if ( slot > 0 || s.profile < 0 || IsSlotProfileInUse( s.profile, slot ) )
-		s.profile = NextFreeProfile( slot, -1 );
+	else if ( slot > 0 || bNewHostPad || s.profile < 0 || IsSlotProfileInUse( s.profile, slot ) )
+		s.profile = FreeProfile();
 
 	Msg( "Split screen: controller %d took screen %d (%s)\n", pad + 1, slot + 1, GetSlotName( slot ) );
 
@@ -2982,22 +3296,14 @@ void CGESplitScreenClient::UpdatePregame()
 		return;
 	}
 
-	// Players who are in: LB / RB change profile, B gives the screen back
-	for ( int slot = 0; slot < maxSlots; slot++ )
+	// Players who are in: B gives the screen back. Profiles are locked once the
+	// screens are being taken (they are chosen in the menus beforehand).
+	for ( int slot = 1; slot < maxSlots; slot++ )
 	{
 		if ( !m_bPregameJoined[slot] )
 			continue;
 		const GESSPadState_t &pad = GESSGamepads()->GetPad( m_iSlotPad[slot] );
-		if ( !pad.connected )
-			continue;
-
-		const int dir = pad.WasPressed( GESS_PAD_RB ) ? 1 : ( pad.WasPressed( GESS_PAD_LB ) ? -1 : 0 );
-		if ( dir )
-		{
-			m_Slots[slot].profile = CycleProfile( slot, m_Slots[slot].profile, dir );
-			FinishChoice( slot );
-		}
-		else if ( slot > 0 && pad.WasPressed( GESS_PAD_B ) )
+		if ( pad.connected && pad.WasPressed( GESS_PAD_B ) )
 		{
 			PregameLeave( slot );
 			return;
@@ -3020,7 +3326,7 @@ void CGESplitScreenClient::UpdatePregame()
 	}
 	else
 	{
-		// Team: left stick (or d-pad) left / right, right trigger confirms, B goes back
+		// Team: right stick left / right, right trigger confirms, B goes back
 		const GESSPadState_t &pad = GESSGamepads()->GetPad( m_iSlotPad[next] );
 		if ( !pad.connected )
 		{
@@ -3028,9 +3334,9 @@ void CGESplitScreenClient::UpdatePregame()
 				PregameLeave( next );
 			return;
 		}
-		if ( pad.lx < -0.5f || pad.WasPressed( GESS_PAD_DPAD_LEFT ) )
+		if ( pad.rx < -0.5f )
 			PregameTeam( -1 );
-		else if ( pad.lx > 0.5f || pad.WasPressed( GESS_PAD_DPAD_RIGHT ) )
+		else if ( pad.rx > 0.5f )
 			PregameTeam( 1 );
 
 		if ( pad.WasPressed( GESS_PAD_RT ) )
@@ -3170,7 +3476,9 @@ void CGESplitScreenClient::UpdateGuestLook( int slot, const GESSPadState_t &pad,
 		return;
 
 	const GESSProfile_t &prof = GetSlotProfileData( slot );
-	const float scale = LookScale( slot, pad ) * ApplyAimAssist( slot, pPlayer, s.angles );
+	// No aim assist in a vehicle: the angles are the vehicle's own there
+	const bool bVehicle = GESS_InVehicle( pPlayer );
+	const float scale = LookScale( slot, pad ) * ( bVehicle ? 1.0f : ApplyAimAssist( slot, pPlayer, s.angles ) );
 
 	// Slight curve so small stick movements aim precisely
 	const float rx = pad.rx * fabsf( pad.rx );
@@ -3181,6 +3489,20 @@ void CGESplitScreenClient::UpdateGuestLook( int slot, const GESSPadState_t &pad,
 	s.angles[PITCH] = clamp( s.angles[PITCH], -89.0f, 89.0f );
 	s.angles[YAW] = AngleNormalize( s.angles[YAW] );
 	s.angles[ROLL] = 0;
+
+	// The vehicle limits the view and, like HL2's airboat, turns it back to the
+	// front while driving without looking around (what it does for player 1)
+	if ( bVehicle )
+	{
+		IClientVehicle *pVehicle = pPlayer->GetVehicle();
+		CUserCmd cmd;
+		cmd.viewangles = s.angles;
+		cmd.mousedx = ( rx != 0.0f ) ? 1 : 0;
+		cmd.mousedy = ( ry != 0.0f ) ? 1 : 0;
+		pVehicle->UpdateViewAngles( pPlayer, &cmd );
+		s.angles = cmd.viewangles;
+		s.angles[ROLL] = 0;
+	}
 }
 
 // Player 1's right stick, every frame like the guests' (UpdateGuestLook), so
@@ -3205,7 +3527,7 @@ void CGESplitScreenClient::UpdateHostLook( float dt )
 	engine->GetViewAngles( viewangles );
 	const QAngle before = viewangles;
 	C_BasePlayer *pLocal = C_BasePlayer::GetLocalPlayer();
-	const float assist = ( pLocal && pLocal->IsAlive() && !pLocal->IsObserver() ) ? ApplyAimAssist( 0, pLocal, viewangles ) : 1.0f;
+	const float assist = ( pLocal && pLocal->IsAlive() && !pLocal->IsObserver() && !GESS_InVehicle( pLocal ) ) ? ApplyAimAssist( 0, pLocal, viewangles ) : 1.0f;
 	const float scale = LookScale( 0, pad ) * assist;
 	const float rx = pad.rx * fabsf( pad.rx );
 	const float ry = pad.ry * fabsf( pad.ry );
@@ -3290,8 +3612,49 @@ void CGESplitScreenClient::ComputeMove( const GESSPadState_t &pad, float &forwar
 	side = pad.lx * sideSpeed;
 }
 
+// Testing: ges_ss_debug_move <player 1-8> <left x> <left y> [seconds] [use 0/1]
+// moves a player's left stick (and holds use), also players without a controller
+struct GESSDebugMove_t { float lx, ly; double until; bool use; };
+static GESSDebugMove_t s_DebugMove[GES_SS_MAX_PLAYERS];
+
+CON_COMMAND_F( ges_ss_debug_move, "Testing: ges_ss_debug_move <player 1-8> <left x> <left y, + is forward> [seconds] [use 0/1] moves that player's left stick", FCVAR_DONTRECORD )
+{
+	if ( args.ArgC() < 4 )
+		return;
+	const int slot = atoi( args[1] ) - 1;
+	if ( slot < 0 || slot >= GES_SS_MAX_PLAYERS )
+		return;
+	GESSDebugMove_t &m = s_DebugMove[slot];
+	m.lx = clamp( (float) atof( args[2] ), -1.0f, 1.0f );
+	m.ly = clamp( (float) atof( args[3] ), -1.0f, 1.0f );
+	m.until = Plat_FloatTime() + ( args.ArgC() > 4 ? atof( args[4] ) : 1.0 );
+	m.use = args.ArgC() > 5 && atoi( args[5] ) != 0;
+}
+
+static bool GESS_DebugMove( int slot, float &forward, float &side, int &buttons )
+{
+	const GESSDebugMove_t &m = s_DebugMove[slot];
+	if ( Plat_FloatTime() >= m.until )
+		return false;
+	forward = m.ly * 450.0f;
+	side = m.lx * 450.0f;
+	if ( m.use )
+		buttons |= IN_USE;
+	return true;
+}
+
 void CGESplitScreenClient::HostCreateMove( float frametime, CUserCmd *cmd, QAngle &viewangles, bool active )
 {
+	{
+		float f, s;
+		int b = 0;
+		if ( active && GESS_DebugMove( 0, f, s, b ) )
+		{
+			cmd->forwardmove = f;
+			cmd->sidemove = s;
+			cmd->buttons |= b;
+		}
+	}
 	if ( !ges_ss_enable.GetBool() || !active )
 	{
 		ResetReloadHold( 0 );
@@ -3323,6 +3686,11 @@ void CGESplitScreenClient::HostCreateMove( float frametime, CUserCmd *cmd, QAngl
 
 	cmd->buttons |= ComputeButtons( pad );
 
+	// HL2's airboat turns the view back to the front after a while of driving
+	// without looking around, which it tells by the mouse: the right stick counts
+	if ( ( pad.rx != 0.0f || pad.ry != 0.0f ) && GESS_InVehicle( C_BasePlayer::GetLocalPlayer() ) && !cmd->mousedx && !cmd->mousedy )
+		cmd->mousedx = 1;
+
 	cmd->hostweaponcycle = m_Slots[0].pendingCycle;
 	m_Slots[0].pendingCycle = 0;
 }
@@ -3351,6 +3719,25 @@ void CGESplitScreenClient::FillGuestCmds( CUserCmd *cmd )
 		if ( ges_ss_debug_fire.GetInt() == slot + 1 && !m_bPregame )
 			g.buttons |= IN_ATTACK;
 
+		{
+			float f, sd;
+			int b = 0;
+			if ( !m_bPregame && GESS_DebugMove( slot, f, sd, b ) )
+			{
+				g.forwardmove = f;
+				g.sidemove = sd;
+				g.buttons |= b;
+				if ( !GESS_InVehicle( GetSlotPlayer( slot ) ) )
+				{
+					if ( f > 0 ) g.buttons |= IN_FORWARD;
+					if ( f < 0 ) g.buttons |= IN_BACK;
+					if ( sd > 0 ) g.buttons |= IN_MOVERIGHT;
+					if ( sd < 0 ) g.buttons |= IN_MOVELEFT;
+				}
+				continue;
+			}
+		}
+
 		const GESSPadState_t &pad = GESSGamepads()->GetPad( GetSlotPad( slot ) );
 		if ( !pad.connected || s.menu != GESS_MENU_NONE || enginevgui->IsGameUIVisible() || m_bPregame )
 		{
@@ -3360,10 +3747,15 @@ void CGESplitScreenClient::FillGuestCmds( CUserCmd *cmd )
 
 		ComputeMove( pad, g.forwardmove, g.sidemove );
 		g.buttons = ComputeButtons( pad ) | ReloadHoldButtons( slot, pad.IsDown( GESS_PAD_X ) );
-		if ( g.forwardmove > 0 ) g.buttons |= IN_FORWARD;
-		if ( g.forwardmove < 0 ) g.buttons |= IN_BACK;
-		if ( g.sidemove > 0 ) g.buttons |= IN_MOVERIGHT;
-		if ( g.sidemove < 0 ) g.buttons |= IN_MOVELEFT;
+		// (Not in a vehicle: HL2's take these as a keyboard's, full lock left or right
+		// at the slightest touch of the stick, instead of the stick's own steering)
+		if ( !GESS_InVehicle( GetSlotPlayer( slot ) ) )
+		{
+			if ( g.forwardmove > 0 ) g.buttons |= IN_FORWARD;
+			if ( g.forwardmove < 0 ) g.buttons |= IN_BACK;
+			if ( g.sidemove > 0 ) g.buttons |= IN_MOVERIGHT;
+			if ( g.sidemove < 0 ) g.buttons |= IN_MOVELEFT;
+		}
 
 		g.weaponcycle = s.pendingCycle;
 		s.pendingCycle = 0;
@@ -3529,6 +3921,11 @@ void CGESplitScreenClient::DebugCycleProfile( int slot, int dir )
 {
 	if ( slot < 0 || slot >= GES_SS_MAX_PLAYERS || ( slot > 0 && m_Slots[slot].state == GESS_SLOT_EMPTY ) )
 		return;
+	if ( slot == 0 && m_bHostProfileLocked && !IsInGame() )
+	{
+		Msg( "Player 1's profile is locked until they leave the Split Screen menu\n" );
+		return;
+	}
 	m_Slots[slot].profile = CycleProfile( slot, m_Slots[slot].profile, dir );
 	if ( slot == 0 )
 		m_Slots[slot].profileChosen = true;
@@ -3548,6 +3945,68 @@ void CGESplitScreenClient::DebugJoin( int slot )
 	s.state = GESS_SLOT_JOINING;
 	s.debugNoPad = true;
 	s.joinSentTime = -1000.0f;
+}
+
+bool CGESplitScreenClient::JoinPadFromHub( int pad, int slot, int profile, bool bAccepted )
+{
+	const bool bGuest = profile == -2;
+	if ( bGuest )
+		profile = -1;
+	if ( IsInGame() || !ges_ss_enable.GetBool() || pad < 0 || pad >= GES_SS_MAX_PADS || !GESSGamepads()->GetPad( pad ).connected )
+		return false;
+	const int current = GetPadSlot( pad );
+	if ( current == 0 || ( current > 0 && m_Slots[current].state != GESS_SLOT_EMPTY ) )
+		return false;	// Already playing here
+	if ( profile >= 0 && IsSlotProfileInUse( profile, -1 ) )
+		profile = -1;
+
+	// Player 1 when that's what they were and nobody holds player 1's controller yet
+	if ( slot == 0 && ges_ss_host_pad.GetBool() && m_iSlotPad[0] < 0 )
+	{
+		if ( current > 0 )
+			m_iSlotPad[current] = -1;
+		m_iSlotPad[0] = pad;
+		m_bSlotHadPad[0] = true;
+		m_bHostAccepted = bAccepted;
+		m_bHostFromHub = bAccepted;
+		if ( profile >= 0 )
+			SetHostLobbyProfile( profile );
+		else if ( bGuest && !m_bHostProfileLocked )
+		{
+			m_Slots[0].profile = -1;
+			m_Slots[0].profileChosen = true;
+		}
+		// The press that ends the Press START screen isn't a press here
+		GESSGamepads()->ConsumeEdges( pad );
+		Msg( "Split screen: controller %d is player 1 (from Pad Hub)\n", pad + 1 );
+		return true;
+	}
+
+	// A guest: their old number if it's free, else the first free one
+	if ( slot <= 0 || slot >= GES_SS_MAX_PLAYERS || m_Slots[slot].state != GESS_SLOT_EMPTY || ( m_iSlotPad[slot] >= 0 && m_iSlotPad[slot] != pad ) )
+	{
+		slot = -1;
+		for ( int i = 1; i < GES_SS_MAX_PLAYERS && slot < 0; i++ )
+		{
+			if ( m_Slots[i].state == GESS_SLOT_EMPTY && ( m_iSlotPad[i] < 0 || m_iSlotPad[i] == pad ) )
+				slot = i;
+		}
+		if ( slot < 0 )
+			return false;
+	}
+
+	if ( current > 0 )
+		m_iSlotPad[current] = -1;
+	m_iSlotPad[slot] = pad;
+	m_bSlotHadPad[slot] = true;
+	LocalSlot_t &s = m_Slots[slot];
+	s.profile = profile >= 0 ? profile : ( bGuest ? -1 : NextFreeProfile( slot, -1 ) );
+	s.onLeave = false;
+	s.profileAccepted = bAccepted;	// From Pad Hub: already chosen. Else A accepts it.
+	s.state = GESS_SLOT_JOINING;
+	s.joinSentTime = -1000.0f;
+	Msg( "Split screen: controller %d is player %d (from Pad Hub)\n", pad + 1, slot + 1 );
+	return true;
 }
 
 CON_COMMAND_F( ges_ss_debug_join, "Testing: join split screen player <2-8> as if they pressed START", FCVAR_DONTRECORD )
@@ -3619,7 +4078,7 @@ CON_COMMAND_F( ges_ss_debug_pregame, "Testing: ges_ss_debug_pregame claim <contr
 		pSS->GetPregameTeam() == TEAM_JANUS ? "Janus" : "MI6" );
 }
 
-CON_COMMAND_F( ges_ss_debug_cycle, "Testing: ges_ss_debug_cycle <player 1-8> <1|-1>, as if they pressed RB / LB in the lobby", FCVAR_DONTRECORD )
+CON_COMMAND_F( ges_ss_debug_cycle, "Testing: ges_ss_debug_cycle <player 1-8> <1|-1>, as if they pressed d-pad right / left in the lobby", FCVAR_DONTRECORD )
 {
 	if ( args.ArgC() < 3 )
 		return;

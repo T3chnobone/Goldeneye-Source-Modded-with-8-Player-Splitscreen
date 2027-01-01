@@ -68,6 +68,10 @@ void GEWeaponSet_Callback( IConVar *var, const char *pOldString, float flOldValu
 
 ConVar ge_weaponset( "ge_weaponset", "random_loadout", FCVAR_GAMEDLL, "Changes the weapon set when the round restarts\nUSAGE: ge_weaponset [identity]", GEWeaponSet_Callback );
 
+// Split screen matches: the sets random_loadout picks from (the ones the Split Screen menu
+// lists, the N64's weapon options). Empty: the usual weighted rotation, as online.
+ConVar ge_ss_randomsets( "ge_ss_randomsets", "", FCVAR_GAMEDLL, "Comma separated weapon set idents that random_loadout picks from (split screen matches). Empty: the usual random rotation." );
+
 /////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////
 
@@ -350,6 +354,26 @@ bool CGELoadoutManager::SpawnWeapons( void )
 		// Keep our current loadout and reset the flag
 		pNewLoadout = m_pCurrentLoadout;
 		m_bKeepCurrLoadout = false;
+	}
+	else if ( !Q_stricmp( RANDOM_LOADOUT, ge_weaponset.GetString() ) && ge_ss_randomsets.GetString()[0] )
+	{
+		// A split screen match: only the sets its menu lists, any but the current one
+		CUtlVector<CGELoadout*> choices;
+		CUtlStringList idents;
+		V_SplitString( ge_ss_randomsets.GetString(), ",", idents );
+		for ( int i = 0; i < idents.Count(); i++ )
+		{
+			CGELoadout *pLoadout = GetLoadout( idents[i] );
+			if ( pLoadout && choices.Find( pLoadout ) == choices.InvalidIndex() )
+				choices.AddToTail( pLoadout );
+		}
+		if ( choices.Count() > 1 && m_pCurrentLoadout )
+			choices.FindAndRemove( m_pCurrentLoadout );
+		if ( choices.Count() > 0 )
+		{
+			pNewLoadout = choices[ clamp( GERandom<int>( choices.Count() ), 0, choices.Count() - 1 ) ];
+			iNewGroup = pNewLoadout->GetGroup();
+		}
 	}
 	else if ( !Q_stricmp( RANDOM_LOADOUT, ge_weaponset.GetString() ) )
 	{

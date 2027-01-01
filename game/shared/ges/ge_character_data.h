@@ -38,6 +38,11 @@ struct GECharSkin
 	int	 iWorldSkin;
 	//View Model Skin
 	int	 iViewSkin;
+	// Another character model drawn over the whole body on its bones ("" = none).
+	// Imported HL2DM characters: the body (szModel) gives GoldenEye's animations
+	// and hit boxes, this is what everyone sees.
+	char szOverlayModel[MAX_MODEL_PATH];
+	int	 iOverlaySkin;
 };
 
 struct CGECharData
@@ -63,6 +68,11 @@ struct CGECharData
 
 	// Our skins
 	CUtlVector<GECharSkin*> m_pSkins;
+
+	// Portrait for menus when there's no charselect/<ident>_portrait image ("" = none)
+	char szPortrait[MAX_MODEL_PATH];
+	// Imported from Half-Life 2: Deathmatch (scripts/character/hl2dm_*.txt)
+	bool bHL2DM;
 };
 
 class CGECharacters
@@ -111,7 +121,12 @@ protected:
 
 extern const CGECharacters *GECharacters();
 
-// Loads the character scripts once, without precaching models (usable from the main menu)
+// Loads the character scripts once, without precaching models (usable from the main menu).
+// Imported HL2DM characters (scripts/character/hl2dm_*.txt) are added after the
+// sorted GoldenEye ones, and any made since are added on each call.
 extern void GECharacters_EnsureParsed();
+
+// Adds any imported HL2DM characters not loaded yet; returns how many were added
+extern int GECharacters_LoadImported();
 
 #endif //GE_CHARACTER_DATA_H

@@ -17,6 +17,7 @@
 #include "checksum_md5.h"
 #include "viewport_panel_names.h"
 #include "ge_gameplay.h"
+#include "iservervehicle.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -290,10 +291,13 @@ bool CGESplitScreenServer::ClientCommand( CGEMPPlayer *pPlayer, const CCommand &
 
 	if ( bHost )
 	{
-		// ges_ss_host <1/0> <character>: player 1 of a split screen game, who gets
-		// their team / character from their profile instead of GoldenEye's menus
+		// ges_ss_host <1/0> <character> ["<profile name>"]: player 1 of a split screen
+		// game, who gets their team / character (and name, when given: no name = their
+		// own name, e.g. the Guest profile) from their profile instead of GoldenEye's menus
 		const bool bIsHost = args.ArgC() >= 2 && atoi( args[1] ) != 0;
 		pPlayer->SetSplitHost( bIsHost, args.ArgC() >= 3 ? args[2] : CHAR_RANDOM_IDENT );
+		if ( bIsHost )
+			pPlayer->SetSplitHostName( args.ArgC() >= 4 ? args[3] : NULL );
 		if ( bIsHost )
 		{
 			pPlayer->ShowViewPortPanel( PANEL_TEAM, false );
@@ -459,7 +463,7 @@ void CGESplitScreenServer::ProcessHostUsercmds( CGEMPPlayer *pHost, CUserCmd *cm
 			if ( g.active && g.anglereset == resetSerial )
 				dst.viewangles = g.viewangles;
 			else
-				dst.viewangles = pGuest->EyeAngles();
+				dst.viewangles = pGuest->LocalEyeAngles();	// (in a vehicle, relative to it)
 
 			if ( g.active )
 			{
@@ -562,6 +566,51 @@ CON_COMMAND_F( ges_ss_debug_kill, "Testing: ges_ss_debug_kill <split screen play
 		pPlayer->GetHealth(), pPlayer->ArmorValue() );
 }
 
+CON_COMMAND_F( ges_ss_debug_vehicle, "Testing: ges_ss_debug_vehicle <split screen player 1-8> [x y z] puts that player in the nearest free vehicle (to x y z, else to them), or takes them out (needs sv_cheats)", FCVAR_DONTRECORD | FCVAR_CHEAT )
+{
+	if ( !UTIL_IsCommandIssuedByServerAdmin() || args.ArgC() < 2 )
+		return;
+
+	CBasePlayer *pHost = UTIL_GetListenServerHost();
+	const int slot = atoi( args[1] ) - 1;
+	CBasePlayer *pPlayer = slot == 0 ? pHost : GESplitScreenServer()->GetGuest( pHost, slot );
+	if ( !pPlayer || !pPlayer->IsAlive() )
+	{
+		Msg( "ges_ss_debug_vehicle: no living player %d\n", slot + 1 );
+		return;
+	}
+	if ( pPlayer->IsInAVehicle() )
+	{
+		pPlayer->LeaveVehicle();
+		Msg( "ges_ss_debug_vehicle: player %d got out\n", slot + 1 );
+		return;
+	}
+
+	const Vector vecNear = args.ArgC() > 4 ? Vector( atof( args[2] ), atof( args[3] ), atof( args[4] ) ) : pPlayer->GetAbsOrigin();
+	CBaseEntity *pBest = NULL;
+	float flBest = FLT_MAX;
+	for ( CBaseEntity *pEnt = gEntList.FirstEnt(); pEnt; pEnt = gEntList.NextEnt( pEnt ) )
+	{
+		IServerVehicle *pVehicle = pEnt->GetServerVehicle();
+		if ( !pVehicle || pVehicle->GetPassenger( VEHICLE_ROLE_DRIVER ) )
+			continue;
+		const float d = ( pEnt->GetAbsOrigin() - vecNear ).LengthSqr();
+		if ( d < flBest )
+		{
+			flBest = d;
+			pBest = pEnt;
+		}
+	}
+	if ( !pBest )
+	{
+		Msg( "ges_ss_debug_vehicle: no free vehicle\n" );
+		return;
+	}
+	const bool bIn = pPlayer->GetInVehicle( pBest->GetServerVehicle(), VEHICLE_ROLE_DRIVER );
+	Msg( "ges_ss_debug_vehicle: player %d %s vehicle %d at %.0f %.0f %.0f\n", slot + 1, bIn ? "got into" : "couldn't get into",
+		pBest->entindex(), pBest->GetAbsOrigin().x, pBest->GetAbsOrigin().y, pBest->GetAbsOrigin().z );
+}
+
 CON_COMMAND_F( ges_ss_debug_switch, "Testing: ges_ss_debug_switch <split screen player 1-8> switches that player to their next weapon", FCVAR_DONTRECORD )
 {
 	if ( !UTIL_IsCommandIssuedByServerAdmin() || args.ArgC() < 2 )
@@ -590,6 +639,48 @@ CON_COMMAND_F( ges_ss_debug_switch, "Testing: ges_ss_debug_switch <split screen 
 			return;
 		}
 	}
+}
+
+CON_COMMAND_F( ges_ss_debug_give, "Testing: ges_ss_debug_give <split screen player 1-8> <weapon_...> [ammo] gives that player a weapon and has them hold it (needs sv_cheats)", FCVAR_DONTRECORD | FCVAR_CHEAT )
+{
+	if ( !UTIL_IsCommandIssuedByServerAdmin() || args.ArgC() < 3 )
+		return;
+
+	CBasePlayer *pHost = UTIL_GetListenServerHost();
+	const int slot = atoi( args[1] ) - 1;
+	CBasePlayer *pPlayer = slot == 0 ? pHost : GESplitScreenServer()->GetGuest( pHost, slot );
+	if ( !pPlayer || !pPlayer->IsAlive() )
+		return;
+
+	if ( !pPlayer->Weapon_OwnsThisType( args[2] ) )
+		pPlayer->GiveNamedItem( args[2] );
+	CBaseCombatWeapon *pWeapon = pPlayer->Weapon_OwnsThisType( args[2] );
+	if ( !pWeapon )
+	{
+		Msg( "ges_ss_debug_give: player %d can't have %s\n", slot + 1, args[2] );
+		return;
+	}
+	if ( args.ArgC() > 3 )
+		pPlayer->GiveAmmo( atoi( args[3] ), pWeapon->GetPrimaryAmmoType() );
+	pPlayer->Weapon_Switch( pWeapon );
+	Msg( "ges_ss_debug_give: player %d has %s\n", slot + 1, args[2] );
+}
+
+CON_COMMAND_F( ges_ss_debug_fire, "Testing: ges_ss_debug_fire <split screen player 1-8> has that player fire the weapon they hold once (needs sv_cheats)", FCVAR_DONTRECORD | FCVAR_CHEAT )
+{
+	if ( !UTIL_IsCommandIssuedByServerAdmin() || args.ArgC() < 2 )
+		return;
+
+	CBasePlayer *pHost = UTIL_GetListenServerHost();
+	const int slot = atoi( args[1] ) - 1;
+	CBasePlayer *pPlayer = slot == 0 ? pHost : GESplitScreenServer()->GetGuest( pHost, slot );
+	CBaseCombatWeapon *pWeapon = pPlayer && pPlayer->IsAlive() ? pPlayer->GetActiveWeapon() : NULL;
+	if ( !pWeapon )
+		return;
+
+	const int iClip = pWeapon->Clip1();
+	pWeapon->PrimaryAttack();
+	Msg( "ges_ss_debug_fire: player %d, %s, %d loaded before\n", slot + 1, pWeapon->GetClassname(), iClip );
 }
 
 CON_COMMAND_F( ges_ss_debug_server_viewmodels, "Testing: list the server's player viewmodels", FCVAR_DONTRECORD )

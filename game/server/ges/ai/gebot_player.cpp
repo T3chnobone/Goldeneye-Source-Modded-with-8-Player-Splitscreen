@@ -583,6 +583,7 @@ void CGEBotPlayer::KnockOffHat( bool bRemove /* = false */, const CTakeDamageInf
 }
 
 extern ConVar ge_startarmed;
+extern ConVar ge_cheat_laptopgun;
 // Start armed settings:
 //  0 = Only Slappers
 //  1 = Give a knife
@@ -618,9 +619,32 @@ void CGEBotPlayer::GiveDefaultItems( void )
 		pGivenWeapon = m_pNPC->GiveNamedItem( "weapon_knife" );
 	}
 
+	// Laptop Gun cheat (ge_cheat_laptopgun): bots start with one too
+	CBaseCombatWeapon *pLaptop = GiveLaptopGunCheat( false );
+	if ( pLaptop )
+		pGivenWeapon = pLaptop;
+
 	// Switch to the best given weapon
 	if ( pGivenWeapon )
 		m_pNPC->Weapon_Switch((CBaseCombatWeapon*)pGivenWeapon);
+}
+
+CBaseCombatWeapon *CGEBotPlayer::GiveLaptopGunCheat( bool bSwitchTo )
+{
+	if ( !m_pNPC || !ge_cheat_laptopgun.GetBool() )
+		return NULL;
+
+	CBaseCombatWeapon *pLaptop = m_pNPC->Weapon_OwnsThisType( "weapon_laptopgun" );
+	if ( !pLaptop )
+	{
+		m_pNPC->GiveAmmo( LAPTOPGUN_SPAWN_AMMO, GetAmmoDef()->Index( AMMO_9MM ) );
+		pLaptop = dynamic_cast<CBaseCombatWeapon*>( m_pNPC->GiveNamedItem( "weapon_laptopgun" ) );
+	}
+
+	if ( pLaptop && bSwitchTo && m_pNPC->GetActiveWeapon() != pLaptop )
+		m_pNPC->Weapon_Switch( pLaptop );
+
+	return pLaptop;
 }
 
 CBaseCombatWeapon *CGEBotPlayer::GetActiveWeapon()
@@ -682,6 +706,14 @@ int	CGEBotPlayer::GiveAmmo( int iCount, int iAmmoIndex, bool bSuppressSound )
 		{
 			m_pNPC->GiveNamedItem("weapon_knife_throwing");
 		}
+		else if ( !Q_strcmp(name, AMMO_HL2_GRENADE) )
+		{
+			m_pNPC->GiveNamedItem("weapon_hl2_grenade");
+		}
+		else if ( !Q_strcmp(name, AMMO_HL2_SLAM) )
+		{
+			m_pNPC->GiveNamedItem("weapon_hl2_slam");
+		}
 	}
 
 	return amt;
@@ -700,11 +732,19 @@ void CGEBotPlayer::StripAllWeapons()
 	if ( !m_pNPC )
 		return;
 
+	// Laptop Gun cheat: give it back after a scenario swaps a live bot's weapons (see
+	// CGEMPPlayer::StripAllWeapons)
+	const bool bKeepLaptop = ge_cheat_laptopgun.GetBool() && m_pNPC->IsAlive() && m_pNPC->GetHealth() > 0
+		&& m_pNPC->Weapon_OwnsThisType( "weapon_laptopgun" ) != NULL;
+
 	if ( m_pNPC->GetActiveWeapon() )
 		m_pNPC->GetActiveWeapon()->Holster();
 
 	m_pNPC->RemoveAllAmmo();
 	m_pNPC->RemoveAllWeapons();
+
+	if ( bKeepLaptop )
+		GiveLaptopGunCheat( false );
 }
 
 void CGEBotPlayer::RemoveAllItems( bool removeSuit )

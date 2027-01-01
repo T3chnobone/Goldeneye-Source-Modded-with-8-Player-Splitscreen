@@ -73,6 +73,12 @@ struct GESSRawPad_t
 	// stick calibration is found by it), and a name to show. Owned by the backend.
 	const char *id;
 	const char *name;
+	int type;						// GESSPadType_t
+	// For Pad Hub (ge_splitscreen_padhub.cpp): SDL's device path (the same in every
+	// program) and the XInput slot 1-4 of an Xbox pad (0 = none / unknown)
+	const char *path;
+	int xinput;
+	int sdltype;					// SDL_GameControllerType (1 Xbox 360, 2 Xbox One, 4 PS4, 5 PS5), 0 unknown
 };
 
 class IGESSPadBackend
@@ -84,6 +90,9 @@ public:
 	virtual void Poll( GESSRawPad_t *pads, int maxPads ) = 0;
 	virtual int  MaxPads() const = 0;
 	virtual const char *Name() const = 0;
+	// The lobby's player lights: PS4 / PS5 light bar colour and player number (PS5 dots,
+	// Switch lights). Backends that can't do this ignore it.
+	virtual void SetPlayerLight( int index, int player, int r, int g, int b ) {}
 };
 
 //=============================================================================
@@ -132,6 +141,14 @@ namespace
 	typedef void			( *SDL_JoystickGetGUIDString_t )( GESS_SDL_JoystickGUID, char*, int );
 	typedef const char*		( *SDL_GameControllerGetSerial_t )( SDL_GameController* );
 	typedef const char*		( *SDL_GameControllerName_t )( SDL_GameController* );
+	// SDL 2.0.12+: SDL_GameControllerType
+	typedef int				( *SDL_GameControllerGetType_t )( SDL_GameController* );
+	// SDL 2.24+: device path; player index (for an Xbox pad, its XInput slot)
+	typedef const char*		( *SDL_GameControllerPath_t )( SDL_GameController* );
+	typedef int				( *SDL_GameControllerGetPlayerIndex_t )( SDL_GameController* );
+	// SDL 2.0.12+ / 2.0.14+: player number (PS5 dots, Switch lights), light bar colour
+	typedef void			( *SDL_GameControllerSetPlayerIndex_t )( SDL_GameController*, int );
+	typedef int				( *SDL_GameControllerSetLED_t )( SDL_GameController*, unsigned char, unsigned char, unsigned char );
 }
 
 class CGESSPadBackendSDL : public IGESSPadBackend
@@ -145,7 +162,15 @@ public:
 			m_pControllers[i] = NULL;
 			m_szId[i][0] = 0;
 			m_szPadName[i][0] = 0;
+			m_szPath[i][0] = 0;
+			m_iType[i] = GESS_PADTYPE_XBOX;
+			m_iSDLType[i] = 0;
 		}
+		m_SDL_GameControllerGetType = NULL;
+		m_SDL_GameControllerPath = NULL;
+		m_SDL_GameControllerGetPlayerIndex = NULL;
+		m_SDL_GameControllerSetPlayerIndex = NULL;
+		m_SDL_GameControllerSetLED = NULL;
 		m_SDL_JoystickGetGUID = NULL;
 		m_SDL_JoystickGetGUIDString = NULL;
 		m_SDL_GameControllerGetSerial = NULL;
@@ -220,6 +245,11 @@ public:
 		m_SDL_JoystickGetGUIDString = (SDL_JoystickGetGUIDString_t) GESS_GetSymbol( m_pLib, "SDL_JoystickGetGUIDString" );
 		m_SDL_GameControllerGetSerial = (SDL_GameControllerGetSerial_t) GESS_GetSymbol( m_pLib, "SDL_GameControllerGetSerial" );
 		m_SDL_GameControllerName = (SDL_GameControllerName_t) GESS_GetSymbol( m_pLib, "SDL_GameControllerName" );
+		m_SDL_GameControllerGetType = (SDL_GameControllerGetType_t) GESS_GetSymbol( m_pLib, "SDL_GameControllerGetType" );
+		m_SDL_GameControllerPath = (SDL_GameControllerPath_t) GESS_GetSymbol( m_pLib, "SDL_GameControllerPath" );
+		m_SDL_GameControllerGetPlayerIndex = (SDL_GameControllerGetPlayerIndex_t) GESS_GetSymbol( m_pLib, "SDL_GameControllerGetPlayerIndex" );
+		m_SDL_GameControllerSetPlayerIndex = (SDL_GameControllerSetPlayerIndex_t) GESS_GetSymbol( m_pLib, "SDL_GameControllerSetPlayerIndex" );
+		m_SDL_GameControllerSetLED = (SDL_GameControllerSetLED_t) GESS_GetSymbol( m_pLib, "SDL_GameControllerSetLED" );
 #undef GESS_SDL_SYM
 
 		// We read the controllers ourselves, focus or not (SDL doesn't own our window)
@@ -316,6 +346,15 @@ public:
 				FillIdentity( i );
 			p.id = m_szId[i];
 			p.name = m_szPadName[i];
+			p.type = m_iType[i];
+			p.path = m_szPath[i];
+			// SDL_CONTROLLER_TYPE_XBOX360 / XBOXONE: the player index is the XInput slot
+			if ( ( m_iSDLType[i] == 1 || m_iSDLType[i] == 2 ) && m_SDL_GameControllerGetPlayerIndex )
+			{
+				const int idx = m_SDL_GameControllerGetPlayerIndex( c );
+				p.xinput = idx >= 0 && idx < 4 ? idx + 1 : 0;
+			}
+			p.sdltype = m_iSDLType[i];
 			p.lx = AxisToFloat( m_SDL_GameControllerGetAxis( c, GESS_SDL_AXIS_LEFTX ) );
 			p.ly = -AxisToFloat( m_SDL_GameControllerGetAxis( c, GESS_SDL_AXIS_LEFTY ) );
 			p.rx = AxisToFloat( m_SDL_GameControllerGetAxis( c, GESS_SDL_AXIS_RIGHTX ) );
@@ -334,6 +373,18 @@ public:
 	virtual int MaxPads() const { return GES_SS_MAX_PADS; }
 	virtual const char *Name() const { return m_szName; }
 
+	virtual void SetPlayerLight( int index, int player, int r, int g, int b )
+	{
+		SDL_GameController *c = index >= 0 && index < GES_SS_MAX_PADS ? m_pControllers[index] : NULL;
+		// Never on an Xbox pad: its player index is its XInput slot, which Windows owns
+		if ( !c || m_iSDLType[index] == 1 || m_iSDLType[index] == 2 )
+			return;
+		if ( m_SDL_GameControllerSetPlayerIndex )
+			m_SDL_GameControllerSetPlayerIndex( c, player );
+		if ( m_SDL_GameControllerSetLED )
+			m_SDL_GameControllerSetLED( c, (unsigned char)r, (unsigned char)g, (unsigned char)b );
+	}
+
 private:
 	static float AxisToFloat( short v ) { return v < 0 ? v / 32768.0f : v / 32767.0f; }
 
@@ -350,15 +401,54 @@ private:
 		if ( m_SDL_JoystickGetGUID && m_SDL_JoystickGetGUIDString )
 			m_SDL_JoystickGetGUIDString( m_SDL_JoystickGetGUID( m_SDL_GameControllerGetJoystick( c ) ), szGUID, sizeof( szGUID ) );
 
+		const char *pszPath = m_SDL_GameControllerPath ? m_SDL_GameControllerPath( c ) : NULL;
+		Q_strncpy( m_szPath[i], pszPath ? pszPath : "", sizeof( m_szPath[i] ) );
+
 		const char *pszSerial = m_SDL_GameControllerGetSerial ? m_SDL_GameControllerGetSerial( c ) : NULL;
 		if ( pszSerial && pszSerial[0] )
 			Q_snprintf( m_szId[i], sizeof( m_szId[i] ), "%s/serial:%s", szGUID, pszSerial );
 		else
 			Q_snprintf( m_szId[i], sizeof( m_szId[i] ), "%s/%s", szGUID, m_szPadName[i] );
+
+		// What kind it is: SDL says (2.0.12+), else guess from the name
+		m_iType[i] = GESS_PADTYPE_XBOX;
+		const int sdlType = m_SDL_GameControllerGetType ? m_SDL_GameControllerGetType( c ) : 0;
+		m_iSDLType[i] = sdlType;
+		switch ( sdlType )
+		{
+		case 3:		// SDL_CONTROLLER_TYPE_PS3
+		case 4:		// SDL_CONTROLLER_TYPE_PS4
+			m_iType[i] = GESS_PADTYPE_PS4; break;
+		case 7:		// SDL_CONTROLLER_TYPE_PS5
+			m_iType[i] = GESS_PADTYPE_PS5; break;
+		case 5:		// SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO
+		case 11:	// SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT
+		case 12:	// SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT
+		case 13:	// SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR
+			m_iType[i] = GESS_PADTYPE_SWITCH; break;
+		case 0:		// Unknown (or an SDL without the call): go by the name
+			if ( Q_stristr( m_szPadName[i], "DualSense" ) || Q_stristr( m_szPadName[i], "PS5" ) )
+				m_iType[i] = GESS_PADTYPE_PS5;
+			else if ( Q_stristr( m_szPadName[i], "PS4" ) || Q_stristr( m_szPadName[i], "PS3" ) || Q_stristr( m_szPadName[i], "DualShock" ) || Q_stristr( m_szPadName[i], "PlayStation" ) )
+				m_iType[i] = GESS_PADTYPE_PS4;
+			else if ( Q_stristr( m_szPadName[i], "Nintendo" ) || Q_stristr( m_szPadName[i], "Switch" ) || Q_stristr( m_szPadName[i], "Joy-Con" ) )
+				m_iType[i] = GESS_PADTYPE_SWITCH;
+			break;
+		default:
+			break;
+		}
 	}
 
 	char m_szId[GES_SS_MAX_PADS][128];
 	char m_szPadName[GES_SS_MAX_PADS][64];
+	char m_szPath[GES_SS_MAX_PADS][260];
+	int  m_iType[GES_SS_MAX_PADS];
+	int  m_iSDLType[GES_SS_MAX_PADS];
+	SDL_GameControllerGetType_t m_SDL_GameControllerGetType;
+	SDL_GameControllerPath_t m_SDL_GameControllerPath;
+	SDL_GameControllerGetPlayerIndex_t m_SDL_GameControllerGetPlayerIndex;
+	SDL_GameControllerSetPlayerIndex_t m_SDL_GameControllerSetPlayerIndex;
+	SDL_GameControllerSetLED_t m_SDL_GameControllerSetLED;
 	SDL_JoystickGetGUID_t m_SDL_JoystickGetGUID;
 	SDL_JoystickGetGUIDString_t m_SDL_JoystickGetGUIDString;
 	SDL_GameControllerGetSerial_t m_SDL_GameControllerGetSerial;
@@ -535,6 +625,10 @@ public:
 			static const char *s_pszIds[4] = { "xinput/1", "xinput/2", "xinput/3", "xinput/4" };
 			p.id = s_pszIds[i];
 			p.name = "XInput controller";
+			p.type = GESS_PADTYPE_XBOX;
+			p.path = "";
+			p.xinput = i + 1;
+			p.sdltype = 1;
 			p.lx = st.Gamepad.sThumbLX / 32767.0f;
 			p.ly = st.Gamepad.sThumbLY / 32767.0f;
 			p.rx = st.Gamepad.sThumbRX / 32767.0f;
@@ -579,6 +673,12 @@ CGESSGamepads::CGESSGamepads() : m_pBackend( NULL )
 	{
 		m_szPadId[i][0] = 0;
 		m_szPadName[i][0] = 0;
+		m_szPadPath[i][0] = 0;
+		m_iPadXInput[i] = 0;
+		m_iPadSDLType[i] = 0;
+		m_iPadLight[i] = -1;
+		m_szLightPadId[i][0] = 0;
+		m_iPadType[i] = GESS_PADTYPE_XBOX;
 		m_iPadCal[i] = -1;
 		m_iGuidedCal[i] = 0;
 		m_flGuidedCalStart[i] = 0;
@@ -660,6 +760,8 @@ static void ApplyRadialDeadzone( float &x, float &y, float deadzone )
 	y = ( y / len ) * scaled;
 }
 
+static ConVar ges_ss_debug_fakepads( "ges_ss_debug_fakepads", "", FCVAR_DONTRECORD, "Testing: pretend controllers are connected, e.g. \"ps5 x3602 ps4 x3601 xone\" (x360 + its XInput slot)." );
+
 // Testing: override a controller's right stick / right trigger for a while
 struct GESSDebugPad_t { float rx, ry, rt, until; unsigned int buttons; double buttonsUntil; };
 static GESSDebugPad_t s_DebugPads[GES_SS_MAX_PADS];
@@ -698,6 +800,34 @@ void CGESSGamepads::Poll()
 	if ( m_pBackend )
 		m_pBackend->Poll( raw, GES_SS_MAX_PADS );
 
+	// Testing: pretend controllers are plugged into the free places
+	if ( ges_ss_debug_fakepads.GetString()[0] )
+	{
+		static char s_szFakeId[GES_SS_MAX_PADS][16], s_szFakeName[GES_SS_MAX_PADS][16];
+		CUtlStringList kinds;
+		V_SplitString( ges_ss_debug_fakepads.GetString(), " ", kinds );
+		int next = 0;
+		for ( int i = 0; i < GES_SS_MAX_PADS && next < kinds.Count(); i++ )
+		{
+			if ( raw[i].connected )
+				continue;
+			const char *k = kinds[next++];
+			GESSRawPad_t &r = raw[i];
+			r.connected = true;
+			Q_snprintf( s_szFakeId[i], sizeof( s_szFakeId[i] ), "fake%d", i );
+			r.id = s_szFakeId[i];
+			Q_strncpy( s_szFakeName[i], k, sizeof( s_szFakeName[i] ) );
+			r.name = s_szFakeName[i];
+			static char s_szFakePath[GES_SS_MAX_PADS][16];
+			Q_snprintf( s_szFakePath[i], sizeof( s_szFakePath[i] ), "fake://%d", i + 1 );
+			r.path = s_szFakePath[i];
+			if ( !Q_strnicmp( k, "x360", 4 ) )	{ r.type = GESS_PADTYPE_XBOX; r.sdltype = 1; r.xinput = clamp( atoi( k + 4 ), 0, 4 ); }
+			else if ( !Q_stricmp( k, "xone" ) )	{ r.type = GESS_PADTYPE_XBOX; r.sdltype = 2; }
+			else if ( !Q_stricmp( k, "ps5" ) )	{ r.type = GESS_PADTYPE_PS5; r.sdltype = 5; }
+			else								{ r.type = GESS_PADTYPE_PS4; r.sdltype = 4; }
+		}
+	}
+
 	const float now = Plat_FloatTime();
 	for ( int i = 0; i < GES_SS_MAX_PADS; i++ )
 	{
@@ -731,6 +861,16 @@ void CGESSGamepads::Poll()
 			m_iPadCal[i] = pszId[0] ? FindCal( pszId, m_szPadName[i], true ) : -1;
 			memset( m_Rest[i], 0, sizeof( m_Rest[i] ) );
 			m_iGuidedCal[i] = 0;
+		}
+		m_iPadType[i] = raw[i].connected ? raw[i].type : GESS_PADTYPE_XBOX;
+		Q_strncpy( m_szPadPath[i], raw[i].connected && raw[i].path ? raw[i].path : "", sizeof( m_szPadPath[i] ) );
+		m_iPadXInput[i] = raw[i].connected ? raw[i].xinput : 0;
+		m_iPadSDLType[i] = raw[i].connected ? raw[i].sdltype : 0;
+		if ( !raw[i].connected || Q_strcmp( pszId, m_szLightPadId[i] ) )
+		{
+			// A different controller in this place: light it afresh
+			m_iPadLight[i] = -1;
+			Q_strncpy( m_szLightPadId[i], pszId, sizeof( m_szLightPadId[i] ) );
 		}
 
 		p.connected = raw[i].connected;
@@ -990,6 +1130,167 @@ const char *CGESSGamepads::GetPadName( int index ) const
 	return index >= 0 && index < GES_SS_MAX_PADS ? m_szPadName[index] : "";
 }
 
+const char *CGESSGamepads::GetPadPath( int index ) const
+{
+	return index >= 0 && index < GES_SS_MAX_PADS ? m_szPadPath[index] : "";
+}
+
+int CGESSGamepads::GetPadXInput( int index ) const
+{
+	return index >= 0 && index < GES_SS_MAX_PADS ? m_iPadXInput[index] : 0;
+}
+
+int CGESSGamepads::GetPadSDLType( int index ) const
+{
+	return index >= 0 && index < GES_SS_MAX_PADS ? m_iPadSDLType[index] : 0;
+}
+
+// Player colours for the light bars, also drawn in the lobby's Players list
+static const unsigned char s_PlayerLight[8][3] =
+{
+	{ 0, 90, 255 },		// 1 blue
+	{ 255, 30, 30 },	// 2 red
+	{ 20, 220, 40 },	// 3 green
+	{ 255, 40, 180 },	// 4 pink
+	{ 255, 140, 0 },	// 5 orange
+	{ 0, 220, 230 },	// 6 cyan
+	{ 255, 220, 0 },	// 7 yellow
+	{ 150, 60, 255 },	// 8 purple
+};
+
+Color GESS_PlayerLightColor( int slot )
+{
+	const unsigned char *c = s_PlayerLight[( slot < 0 ? 0 : slot ) % 8];
+	return Color( c[0], c[1], c[2], 255 );
+}
+
+static ConVar ges_ss_pad_lights( "ges_ss_pad_lights", "1", FCVAR_ARCHIVE, "Light PS4 / PS5 light bars (and PS5 / Switch player lights) with each split screen player's colour and number." );
+
+void CGESSGamepads::SetPadPlayerLight( int index, int slot )
+{
+	if ( index < 0 || index >= GES_SS_MAX_PADS || !m_pBackend || !m_Pads[index].connected || !ges_ss_pad_lights.GetBool() )
+		return;
+	if ( slot < 0 || m_iPadLight[index] == slot )
+		return;
+	m_iPadLight[index] = slot;
+	const Color c = GESS_PlayerLightColor( slot );
+	m_pBackend->SetPlayerLight( index, slot, c.r(), c.g(), c.b() );
+}
+
+int CGESSGamepads::GetPadType( int index ) const
+{
+	return index >= 0 && index < GES_SS_MAX_PADS ? m_iPadType[index] : GESS_PADTYPE_XBOX;
+}
+
+//-----------------------------------------------------------------------------
+// Button names for each kind of controller
+//-----------------------------------------------------------------------------
+static ConVar ges_ss_pad_prompts( "ges_ss_pad_prompts", "auto", FCVAR_ARCHIVE, "Button names in split screen prompts: auto (each player's own controller), xbox, ps4, ps5 or switch (everyone)." );
+
+const char *GESS_PadTypeName( int padType )
+{
+	switch ( padType )
+	{
+	case GESS_PADTYPE_PS4:		return "PlayStation";
+	case GESS_PADTYPE_PS5:		return "PlayStation 5";
+	case GESS_PADTYPE_SWITCH:	return "Nintendo Switch";
+	default:					return "Xbox";
+	}
+}
+
+const char *GESS_PadPrompt( const char *pszText, int padType, char *buf, int bufLen )
+{
+	if ( !buf || bufLen <= 0 )
+		return "";
+	buf[0] = 0;
+	if ( !pszText )
+		return buf;
+
+	const char *pszForce = ges_ss_pad_prompts.GetString();
+	if ( !Q_stricmp( pszForce, "xbox" ) )			padType = GESS_PADTYPE_XBOX;
+	else if ( !Q_stricmp( pszForce, "ps4" ) )		padType = GESS_PADTYPE_PS4;
+	else if ( !Q_stricmp( pszForce, "ps5" ) )		padType = GESS_PADTYPE_PS5;
+	else if ( !Q_stricmp( pszForce, "switch" ) )	padType = GESS_PADTYPE_SWITCH;
+
+	if ( padType <= GESS_PADTYPE_XBOX || padType >= GESS_PADTYPE_COUNT )
+	{
+		Q_strncpy( buf, pszText, bufLen );
+		return buf;
+	}
+
+	// Game name -> PlayStation, PlayStation 5, Switch. Longest first.
+	struct Name_t { const char *from, *ps4, *ps5, *sw; };
+	static const Name_t s_Names[] =
+	{
+		{ "RIGHT TRIGGER",	"R2",		"R2",		"ZR" },
+		{ "LEFT TRIGGER",	"L2",		"L2",		"ZL" },
+		{ "START",			"OPTIONS",	"OPTIONS",	"+" },
+		{ "BACK",			"SHARE",	"CREATE",	"-" },
+		{ "LB",				"L1",		"L1",		"L" },
+		{ "RB",				"R1",		"R1",		"R" },
+		{ "LT",				"L2",		"L2",		"ZL" },
+		{ "RT",				"R2",		"R2",		"ZR" },
+		{ "L3",				"L3",		"L3",		"LS" },
+		{ "R3",				"R3",		"R3",		"RS" },
+		// SDL gives Nintendo pads' buttons by their labels, so A is the button marked A
+		{ "A",				"Cross",	"Cross",	"A" },
+		{ "B",				"Circle",	"Circle",	"B" },
+		{ "X",				"Square",	"Square",	"X" },
+		{ "Y",				"Triangle",	"Triangle",	"Y" },
+	};
+
+	int out = 0;
+	const char *p = pszText;
+	while ( *p && out < bufLen - 1 )
+	{
+		const bool bWordStart = ( p == pszText ) || !V_isalnum( (unsigned char) p[-1] );
+		const Name_t *pMatch = NULL;
+		int len = 0;
+		if ( bWordStart )
+		{
+			for ( int i = 0; i < ARRAYSIZE( s_Names ) && !pMatch; i++ )
+			{
+				const int l = Q_strlen( s_Names[i].from );
+				if ( !Q_strncmp( p, s_Names[i].from, l ) && !V_isalnum( (unsigned char) p[l] ) )
+				{
+					pMatch = &s_Names[i];
+					len = l;
+				}
+			}
+		}
+
+		if ( pMatch )
+		{
+			const char *to = padType == GESS_PADTYPE_PS4 ? pMatch->ps4 : padType == GESS_PADTYPE_PS5 ? pMatch->ps5 : pMatch->sw;
+			for ( const char *t = to; *t && out < bufLen - 1; t++ )
+				buf[out++] = *t;
+			p += len;
+		}
+		else
+		{
+			buf[out++] = *p++;
+		}
+	}
+	buf[out] = 0;
+	return buf;
+}
+
+const char *GESS_AnyPadPrompt( const char *pszText, char *buf, int bufLen )
+{
+	int type = -1;
+	for ( int i = 0; i < GES_SS_MAX_PADS; i++ )
+	{
+		if ( !GESSGamepads()->GetPad( i ).connected )
+			continue;
+		const int t = GESSGamepads()->GetPadType( i );
+		if ( type < 0 )
+			type = t;
+		else if ( type != t )
+			type = GESS_PADTYPE_XBOX;
+	}
+	return GESS_PadPrompt( pszText, type < 0 ? GESS_PADTYPE_XBOX : type, buf, bufLen );
+}
+
 const char *CGESSGamepads::GetPadId( int index ) const
 {
 	return index >= 0 && index < GES_SS_MAX_PADS ? m_szPadId[index] : "";
@@ -1168,7 +1469,7 @@ CON_COMMAND( ges_ss_pad_calibration, "Show each connected controller's measured 
 	{
 		if ( !pPads->GetPad( i ).connected )
 			continue;
-		Msg( "Controller %d: %s [%s]\n", i + 1, pPads->GetPadName( i ), pPads->GetPadId( i ) );
+		Msg( "Controller %d: %s (%s buttons) [%s]\n", i + 1, pPads->GetPadName( i ), GESS_PadTypeName( pPads->GetPadType( i ) ), pPads->GetPadId( i ) );
 		for ( int s = 0; s < 2; s++ )
 		{
 			const CGESSGamepads::StickCal_t &sc = pPads->GetStickCal( i, s );

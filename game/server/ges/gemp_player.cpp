@@ -59,6 +59,7 @@ IMPLEMENT_SERVERCLASS_ST(CGEMPPlayer, DT_GEMP_Player)
 	SendPropQAngles( SENDINFO( m_angSplitReset ), 32 ),	// 32 = exact floats (0 bits divides by zero: infinite angles on the client)
 	SendPropInt( SENDINFO( m_iSplitClip ), 10 ),
 	SendPropInt( SENDINFO( m_iSplitAmmo ), 11 ),
+	SendPropFloat( SENDINFO( m_flSplitViewZ ), 12, SPROP_ROUNDDOWN, 0.0f, 128.0f ),
 	SendPropInt( SENDINFO( m_iMatchKills ), 12, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO( m_iNetMatchDeaths ), 12, SPROP_UNSIGNED ),
 	SendPropInt( SENDINFO( m_iMatchSuicides ), 12, SPROP_UNSIGNED ),
@@ -98,9 +99,11 @@ CGEMPPlayer::CGEMPPlayer()
 	m_iSteamIDHash = 0;
 	m_iSplitOwner = 0;
 	m_bSplitHost = false;
+	m_bSplitHostNamed = false;
 	m_szSplitHostChar[0] = '\0';
 	m_flSplitHostCharTime = 0;
 	m_iSplitSlot = 0;
+	m_flSplitViewZ = 0;
 	m_nSplitAngleReset = 0;
 	m_angSplitReset.Init();
 	m_iSplitClip = 0;
@@ -518,6 +521,10 @@ void CGEMPPlayer::Spawn()
 
 		// Call into python to let the gameplay know we actually spawned
 		GEGameplay()->GetScenario()->OnPlayerSpawn( this );
+
+		// Laptop Gun cheat: give it after the scenario's spawn code, which can strip our
+		// weapons and hand out its own (Arsenal, Gun Trade), and start out holding it
+		GiveLaptopGunCheat( true );
 
 		// Touch any triggers we may spawn into
 		PhysicsTouchTriggers();
@@ -1076,6 +1083,9 @@ CBaseEntity *CGEMPPlayer::GiveNamedItem( const char *classname, int iSubType /*=
 	if ( GEMPRules()->GetTokenManager()->IsValidToken( classname ) )
 		return NULL;
 
+	// Half-Life 2 weapons that aren't available here become GoldenEye ones
+	classname = GE_HL2WeaponResolveName( classname );
+
 	CBaseEntity *pEnt = BaseClass::GiveNamedItem( classname, iSubType );
 	if ( pEnt && !pEnt->GetOwnerEntity() )
 	{
@@ -1088,6 +1098,7 @@ CBaseEntity *CGEMPPlayer::GiveNamedItem( const char *classname, int iSubType /*=
 }
 
 extern ConVar ge_startarmed;
+extern ConVar ge_cheat_laptopgun;
 // Start armed settings:
 //  0 = Only Slappers
 //  1 = Give a knife
@@ -1118,9 +1129,54 @@ void CGEMPPlayer::GiveDefaultItems()
 		}
 	} 
 
+	// Laptop Gun cheat (ge_cheat_laptopgun, the Split Screen menu's Cheats page): everyone
+	// starts with a laptop gun as well, and holds it
+	CBaseCombatWeapon *pLaptop = GiveLaptopGunCheat( false );
+	if ( pLaptop )
+		pGivenWeapon = pLaptop;
+
 	// Switch to the best given weapon
 	if (pGivenWeapon)
 		Weapon_Switch((CBaseCombatWeapon*)pGivenWeapon);
+}
+
+// The Laptop Gun cheat's gun is everyone's whatever the scenario allows: Arsenal and
+// Gun Trade's CanPlayerHaveItem refuse anything but the current level's weapon.
+bool GE_LaptopGunCheatAllows( CBaseEntity *pItem )
+{
+	return pItem && ge_cheat_laptopgun.GetBool() && FClassnameIs( pItem, "weapon_laptopgun" );
+}
+
+CBaseCombatWeapon *CGEMPPlayer::GiveLaptopGunCheat( bool bSwitchTo )
+{
+	if ( !ge_cheat_laptopgun.GetBool() )
+		return NULL;
+
+	CBaseCombatWeapon *pLaptop = Weapon_OwnsThisType( "weapon_laptopgun" );
+	if ( !pLaptop )
+	{
+		CBasePlayer::GiveAmmo( LAPTOPGUN_SPAWN_AMMO, GetAmmoDef()->Index( AMMO_9MM ) );
+		pLaptop = dynamic_cast<CBaseCombatWeapon*>( GiveNamedItem( "weapon_laptopgun" ) );
+	}
+
+	if ( pLaptop && bSwitchTo && GetActiveWeapon() != pLaptop )
+		Weapon_Switch( pLaptop );
+
+	return pLaptop;
+}
+
+void CGEMPPlayer::StripAllWeapons()
+{
+	// Laptop Gun cheat: a scenario that swaps a live player's weapons (Arsenal's level-ups,
+	// its spawn code) would take the laptop gun too; hand it straight back. Not when the
+	// strip is for a death, nor when it was thrown as a sentry gun.
+	const bool bKeepLaptop = ge_cheat_laptopgun.GetBool() && IsAlive() && GetHealth() > 0
+		&& Weapon_OwnsThisType( "weapon_laptopgun" ) != NULL;
+
+	BaseClass::StripAllWeapons();
+
+	if ( bKeepLaptop )
+		GiveLaptopGunCheat( false );
 }
 
 void CGEMPPlayer::SetPlayerName( const char *name )
@@ -1697,7 +1753,9 @@ bool CGEMPPlayer::BumpWeapon( CBaseCombatWeapon *pWeapon )
 		return false;
 
 	CGEWeapon *pGEWeapon = ToGEWeapon(pWeapon);
-	if ( !pGEWeapon->CanEquip(this) || !GEGameplay()->GetScenario()->CanPlayerHaveItem(this, pGEWeapon) )
+	if ( !pGEWeapon->CanEquip(this) )
+		return false;
+	if ( !GE_LaptopGunCheatAllows( pGEWeapon ) && !GEGameplay()->GetScenario()->CanPlayerHaveItem(this, pGEWeapon) )
 		return false;
 
 	bool forcepickup = GERules()->ShouldForcePickup(this, pWeapon);
@@ -1710,7 +1768,7 @@ bool CGEMPPlayer::BumpWeapon( CBaseCombatWeapon *pWeapon )
 	}
 
 	bool ret = BaseClass::BumpWeapon(pWeapon);
-	if (!ret && (forcepickup || ((pGEWeapon->GetWeaponID() == WEAPON_MOONRAKER || pGEWeapon->GetWeaponID() == WEAPON_KNIFE) && IsAllowedToPickupWeapons())))
+	if (!ret && (forcepickup || ((pGEWeapon->GetWeaponID() == WEAPON_MOONRAKER || pGEWeapon->GetWeaponID() == WEAPON_KNIFE || GE_IsHL2AmmolessWeapon( pGEWeapon->GetWeaponID() )) && IsAllowedToPickupWeapons())))
 	{
 		// If we didn't pick it up and the game rules say we should have anyway remove it from the world
 		pWeapon->SetOwner( NULL );
@@ -1821,7 +1879,28 @@ void CGEMPPlayer::SetSplitHost( bool bHost, const char *character )
 	m_bSplitHost = bHost;
 	Q_strncpy( m_szSplitHostChar, ( character && character[0] ) ? character : CHAR_RANDOM_IDENT, sizeof( m_szSplitHostChar ) );
 	if ( !bHost )
+	{
 		m_flSplitHostCharTime = 0;
+		SetSplitHostName( NULL );
+	}
+}
+
+void CGEMPPlayer::SetSplitHostName( const char *name )
+{
+	if ( name && name[0] )
+	{
+		m_bSplitHostNamed = true;
+		if ( Q_strcmp( GetPlayerName(), name ) )
+			SetPlayerName( name );
+	}
+	else if ( m_bSplitHostNamed )
+	{
+		// Back to the name the engine has for them (their Steam name)
+		m_bSplitHostNamed = false;
+		const char *engineName = engine->GetClientConVarValue( entindex(), "name" );
+		if ( engineName && engineName[0] && Q_strcmp( GetPlayerName(), engineName ) )
+			SetPlayerName( engineName );
+	}
 }
 
 void CGEMPPlayer::ApplySplitHostCharacter()
@@ -1877,6 +1956,21 @@ void CGEMPPlayer::UpdateSplitGuestState()
 		m_iSplitClip = clip;
 	if ( m_iSplitAmmo != ammo )
 		m_iSplitAmmo = ammo;
+
+	UpdateSplitViewZ();
+}
+
+void CGEMPPlayer::UpdateSplitViewZ()
+{
+	// The eye height eases down and up while crouching (game movement), but the
+	// view offset is only sent to a player's own client. Guests ride on their
+	// owner's client, so send it to the owner here to draw the same smooth crouch.
+	if ( !IsSplitGuest() )
+		return;
+
+	const float z = clamp( GetViewOffset().z, 0.0f, 128.0f );
+	if ( m_flSplitViewZ != z )
+		m_flSplitViewZ = z;
 }
 
 void CGEMPPlayer::ProcessUsercmds( CUserCmd *cmds, int numcmds, int totalcmds, int dropped_packets, bool paused )
@@ -1895,6 +1989,8 @@ void CGEMPPlayer::PlayerRunCommand( CUserCmd *ucmd, IMoveHelper *moveHelper )
 		SplitCycleWeapon( ucmd->hostweaponcycle );
 
 	BaseClass::PlayerRunCommand( ucmd, moveHelper );
+
+	UpdateSplitViewZ();
 }
 
 void CGEMPPlayer::SetupVisibility( CBaseEntity *pViewEntity, unsigned char *pvs, int pvssize )

@@ -10,9 +10,9 @@
 //        * Match: map, game mode, teams and how the match is won (timed
 //          score, first to N kills or best kill/death ratio), then Start.
 //
-//      The whole menu works with a controller: the d-pad moves between
-//      settings, left/right changes them, A selects, B closes, Y switches
-//      pages. Text is typed with the on-screen keyboard.
+//      The whole menu works with a controller: the right stick moves between
+//      settings, left/right changes them, the right trigger selects, B
+//      closes. The tabs at the top switch pages. Text is typed with the on-screen keyboard.
 //
 //      Open with ges_splitscreen, e.g. from resource/GameMenu.res:
 //          "SplitScreen" { "label" "Split Screen" "command" "engine ges_splitscreen" }
@@ -30,6 +30,8 @@
 #include <vgui_controls/Button.h>
 #include <vgui_controls/TextEntry.h>
 #include <vgui_controls/ComboBox.h>
+#include <vgui_controls/Menu.h>
+#include <vgui_controls/MenuItem.h>
 #include <vgui_controls/Slider.h>
 #include <vgui_controls/CheckButton.h>
 #include <vgui_controls/ImagePanel.h>
@@ -46,6 +48,8 @@
 #include "ge_splitscreen_padreader.h"
 #include "ge_customchar.h"
 #include "ge_customchar_picker.h"
+#include "ge_splitscreen_version.h"
+#include "ge_hl2dm_import.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -146,8 +150,7 @@ public:
 		if ( pads.Dir( GESS_DIR_RIGHT ) )	Move( 1, 0 );
 
 		if ( pads.Pressed( GESS_PAD_A ) )	PressCurrent();
-		if ( pads.Pressed( GESS_PAD_X ) )	Backspace();
-		if ( pads.Pressed( GESS_PAD_Y ) )	TypeChar( ' ' );
+		// (Space and Delete are keys on the keyboard: no face button shortcuts)
 		if ( pads.Pressed( GESS_PAD_LB ) || pads.Pressed( GESS_PAD_LSTICK ) )	m_bShift = !m_bShift;
 		if ( pads.Pressed( GESS_PAD_RB ) )	Finish( true );
 		else if ( pads.Pressed( GESS_PAD_B ) )	Finish( false );
@@ -244,7 +247,8 @@ public:
 			}
 		}
 
-		const char *hint = "A: type   X: delete   Y: space   LB: shift   RB: done   B: cancel";
+		char szHint[128];
+		const char *hint = GESS_AnyPadPrompt( "Right stick: move   RT: type   LB: shift   RB: done   B: cancel", szHint, sizeof( szHint ) );
 		DrawString( m_hSmallFont, ( w - TextWide( m_hSmallFont, hint ) ) / 2, h - GESS_PX( 22 ), Color( 190, 190, 190, 255 ), hint );
 	}
 
@@ -392,7 +396,7 @@ private:
 //-----------------------------------------------------------------------------
 // Character picker: GoldenEye's character select look (the portrait grid and a
 // big preview with name and bio), but it only picks the character for a profile.
-// Controller: d-pad / stick to move, A to choose, B to cancel. Mouse: click to
+// Controller: right stick to move, right trigger to choose, B to cancel. Mouse: click to
 // look at a character, double click (or Enter) to choose.
 //-----------------------------------------------------------------------------
 class CGESSCharacterPicker : public vgui::Panel
@@ -402,6 +406,8 @@ class CGESSCharacterPicker : public vgui::Panel
 public:
 	CGESSCharacterPicker( Panel *pParent ) : BaseClass( pParent, "GESSCharacterPicker" )
 	{
+		m_szStatus[0] = '\0';
+		m_bStatusError = false;
 		m_iSel = 0;
 		m_iCols = 6;
 		m_iFirstRow = 0;
@@ -447,6 +453,7 @@ public:
 		}
 
 		m_iFirstRow = 0;
+		m_szStatus[0] = '\0';
 		SetVisible( true );
 		MoveToFront();
 		RequestFocus();
@@ -454,6 +461,29 @@ public:
 
 	// vgui::Panel::IsVisible() is not const in the SDK
 	bool IsOpen() const { return const_cast<CGESSCharacterPicker *>( this )->IsVisible(); }
+
+	// "Import HL2DM characters": shown until they've been imported
+	bool ShowImport() const { return !GEHL2DM_CharactersImported(); }
+
+	void ImportHL2DM()
+	{
+		if ( !ShowImport() )
+			return;
+		const char *current = m_Chars.IsValidIndex( m_iSel ) ? m_Chars[m_iSel]->szIdentifier : NULL;
+		char ident[MAX_CHAR_IDENT];
+		Q_strncpy( ident, current ? current : "", sizeof( ident ) );
+
+		char msg[256];
+		const bool bOK = GEHL2DM_ImportCharacters( msg, sizeof( msg ) );
+		if ( bOK )
+		{
+			// The new characters join the list (and the menu's)
+			PostActionSignal( new KeyValues( "HL2DMImported", "what", "characters" ) );
+			Open( ident );
+		}
+		Q_strncpy( m_szStatus, msg, sizeof( m_szStatus ) );
+		m_bStatusError = !bOK;
+	}
 
 	void HandlePads( const CGESSMenuPadReader &pads )
 	{
@@ -466,6 +496,8 @@ public:
 			Finish( true );
 		else if ( pads.Pressed( GESS_PAD_B ) )
 			Finish( false );
+		else if ( pads.Pressed( GESS_PAD_X ) )
+			ImportHL2DM();
 	}
 
 	virtual void OnKeyCodePressed( KeyCode code )
@@ -490,6 +522,8 @@ public:
 			Finish( true );
 		else if ( HitButton( false ) )
 			Finish( false );
+		else if ( ShowImport() && HitImportButton() )
+			ImportHL2DM();
 	}
 
 	virtual void OnMouseDoublePressed( MouseCode code )
@@ -516,6 +550,24 @@ public:
 		surface()->DrawSetColor( Color( 185, 168, 90, 255 ) );
 		surface()->DrawOutlinedRect( 0, 0, w, h );
 		DrawString( m_hSmallFont, GESS_PX( 12 ), GESS_PX( 8 ), Color( 230, 200, 80, 255 ), "Choose a character" );
+
+		// Import HL2DM characters (until they're imported), and how the last try went
+		{
+			int x0, y0, x1, y1;
+			ImportButtonRect( x0, y0, x1, y1 );
+			if ( ShowImport() )
+			{
+				surface()->DrawSetColor( Color( 52, 52, 52, 255 ) );
+				surface()->DrawFilledRect( x0, y0, x1, y1 );
+				surface()->DrawSetColor( Color( 120, 110, 70, 255 ) );
+				surface()->DrawOutlinedRect( x0, y0, x1, y1 );
+				char szLabel[64];
+				const char *label = GESS_AnyPadPrompt( "Import HL2DM characters (X)", szLabel, sizeof( szLabel ) );
+				DrawString( m_hSmallFont, ( x0 + x1 - TextWide( m_hSmallFont, label ) ) / 2, ( y0 + y1 - surface()->GetFontTall( m_hSmallFont ) ) / 2, Color( 255, 255, 255, 255 ), label );
+			}
+			if ( m_szStatus[0] )
+				DrawString( m_hSmallFont, GESS_PX( 160 ), GESS_PX( 8 ), m_bStatusError ? Color( 255, 120, 100, 255 ) : Color( 140, 220, 140, 255 ), m_szStatus );
+		}
 
 		// Portrait grid
 		int cell, gx, gy, rows;
@@ -587,7 +639,11 @@ public:
 			DrawString( m_hSmallFont, ( x0 + x1 - TextWide( m_hSmallFont, label ) ) / 2, ( y0 + y1 - surface()->GetFontTall( m_hSmallFont ) ) / 2, Color( 255, 255, 255, 255 ), label );
 		}
 
-		DrawString( m_hSmallFont, GESS_PX( 12 ), h - GESS_PX( 22 ), Color( 190, 190, 190, 255 ), "D-pad / stick: move   A: choose   B: cancel" );
+		if ( !ShowImport() )
+		{
+			char szHint[96];
+			DrawString( m_hSmallFont, GESS_PX( 12 ), h - GESS_PX( 22 ), Color( 190, 190, 190, 255 ), GESS_AnyPadPrompt( "Right stick: move   RT: choose   B: cancel", szHint, sizeof( szHint ) ) );
+		}
 	}
 
 private:
@@ -666,13 +722,34 @@ private:
 		return mx >= x0 && mx < x1 && my >= y0 && my < y1;
 	}
 
+	// Left of Choose
+	void ImportButtonRect( int &x0, int &y0, int &x1, int &y1 )
+	{
+		ButtonRect( true, x0, y0, x1, y1 );
+		x1 = x0 - GESS_PX( 10 );
+		x0 = x1 - GESS_PX( 200 );
+	}
+
+	bool HitImportButton()
+	{
+		int mx, my;
+		input()->GetCursorPos( mx, my );
+		ScreenToLocal( mx, my );
+		int x0, y0, x1, y1;
+		ImportButtonRect( x0, y0, x1, y1 );
+		return mx >= x0 && mx < x1 && my >= y0 && my < y1;
+	}
+
 	// The same portraits as GoldenEye's character select
 	void DrawPortrait( const CGECharData *pChar, bool bSelected, int x, int y, int w, int h )
 	{
-		// Custom has no portrait of its own: the random one, labelled
+		// Custom has no portrait of its own: the random one, labelled. Imported HL2DM characters use HL2DM's own picture of their model (the random one when there's none), with their name on it.
 		const bool bCustom = pChar == GECustomChar_RosterEntry();
+		const bool bHL2DM = pChar->bHL2DM;
 		char image[128];
-		Q_snprintf( image, sizeof( image ), "charselect/%s_portrait_%s", bCustom ? CHAR_RANDOM_IDENT : pChar->szIdentifier, bSelected ? "S" : "N" );
+		Q_snprintf( image, sizeof( image ), "charselect/%s_portrait_%s", ( bCustom || bHL2DM ) ? CHAR_RANDOM_IDENT : pChar->szIdentifier, bSelected ? "S" : "N" );
+		if ( bHL2DM )
+			GEHL2DM_GetPortrait( pChar, image, sizeof( image ) );
 		IImage *pImage = scheme()->GetImage( image, false );
 		if ( pImage )
 		{
@@ -680,9 +757,18 @@ private:
 			pImage->SetSize( w, h );
 			pImage->Paint();
 		}
-		if ( bCustom )
+		if ( bCustom || bHL2DM )
 		{
-			const char *label = "CUSTOM";
+			char label[64];
+			if ( bHL2DM )
+			{
+				// Its name, shortened to fit ("Rebel Kanisha" -> "Kanisha")
+				const char *name = pChar->szShortName;
+				const char *space = strrchr( name, ' ' );
+				Q_strncpy( label, ( space && TextWide( m_hSmallFont, name ) > w - 4 ) ? space + 1 : name, sizeof( label ) );
+			}
+			else
+				Q_strncpy( label, "CUSTOM", sizeof( label ) );
 			const int tw = TextWide( m_hSmallFont, label ), th = surface()->GetFontTall( m_hSmallFont );
 			surface()->DrawSetColor( Color( 0, 0, 0, 190 ) );
 			surface()->DrawFilledRect( x, y + h - th - GESS_PX( 8 ), x + w, y + h );
@@ -768,13 +854,17 @@ private:
 	int m_iCols;
 	int m_iFirstRow;
 	HFont m_hFont, m_hSmallFont;
+	char m_szStatus[256];
+	bool m_bStatusError;
 };
 
 //-----------------------------------------------------------------------------
 // The Match page's map picker: GoldenEye's own map thumbnails in a grid (the
 // Create Server list's materials/vgui/maps/menu_thumb_<map>), and the selected
 // map's loading screen (materials/vgui/loadingscreens/<map>_widescreen) large on
-// the right. D-pad / stick to move, A to choose, B to cancel; mouse and keys too.
+// the right. right stick to move, right trigger to choose, B to cancel; mouse and keys too.
+// Once HL2DM maps are imported, two tabs at the top split GoldenEye's maps from
+// Half-Life 2's (LB / RB or a click switch them).
 //-----------------------------------------------------------------------------
 class CGESSMapPicker : public vgui::Panel
 {
@@ -783,9 +873,12 @@ class CGESSMapPicker : public vgui::Panel
 public:
 	CGESSMapPicker( Panel *pParent ) : BaseClass( pParent, "GESSMapPicker" )
 	{
+		m_szStatus[0] = '\0';
+		m_bStatusError = false;
 		m_iSel = 0;
 		m_iCols = 4;
 		m_iFirstRow = 0;
+		m_iTab = GESS_MAPTAB_GE;
 		m_hFont = m_hSmallFont = INVALID_FONT;
 		SetVisible( false );
 		SetMouseInputEnabled( true );
@@ -804,15 +897,11 @@ public:
 
 	void Open( const CUtlVector<CUtlString> &maps, const char *current )
 	{
+		m_AllMaps.RemoveAll();
+		m_AllMaps.AddVectorToTail( maps );
 		m_Maps.RemoveAll();
-		m_iSel = 0;
-		for ( int i = 0; i < maps.Count(); i++ )
-		{
-			m_Maps.AddToTail( maps[i] );
-			if ( current && !Q_stricmp( maps[i].Get(), current ) )
-				m_iSel = i;
-		}
-		m_iFirstRow = 0;
+		// Opens on the tab of the map that's chosen now
+		ShowTab( ( current && GEHL2DM_IsImportedMap( current ) ) ? GESS_MAPTAB_HL2 : GESS_MAPTAB_GE, current );
 		SetVisible( true );
 		MoveToFront();
 		RequestFocus();
@@ -821,8 +910,26 @@ public:
 	// vgui::Panel::IsVisible() is not const in the SDK
 	bool IsOpen() const { return const_cast<CGESSMapPicker *>( this )->IsVisible(); }
 
+	// "Import HL2DM maps": shown until they've been imported
+	bool ShowImport() const { return !GEHL2DM_MapsImported(); }
+
+	void ImportHL2DM()
+	{
+		if ( !ShowImport() )
+			return;
+		char msg[256];
+		const bool bOK = GEHL2DM_ImportMaps( msg, sizeof( msg ) );
+		Q_strncpy( m_szStatus, msg, sizeof( m_szStatus ) );
+		m_bStatusError = !bOK;
+		// The menu adds them to its map list and opens this again with them
+		if ( bOK )
+			PostActionSignal( new KeyValues( "HL2DMImported", "what", "maps", "current", m_Maps.IsValidIndex( m_iSel ) ? m_Maps[m_iSel].Get() : "" ) );
+	}
+
 	void HandlePads( const CGESSMenuPadReader &pads )
 	{
+		if ( pads.Pressed( GESS_PAD_LB ) )	ShowTab( GESS_MAPTAB_GE, NULL );
+		if ( pads.Pressed( GESS_PAD_RB ) )	ShowTab( GESS_MAPTAB_HL2, NULL );
 		if ( pads.Dir( GESS_DIR_UP ) )		Move( 0, -1 );
 		if ( pads.Dir( GESS_DIR_DOWN ) )	Move( 0, 1 );
 		if ( pads.Dir( GESS_DIR_LEFT ) )	Move( -1, 0 );
@@ -832,6 +939,8 @@ public:
 			Finish( true );
 		else if ( pads.Pressed( GESS_PAD_B ) )
 			Finish( false );
+		else if ( pads.Pressed( GESS_PAD_X ) )
+			ImportHL2DM();
 	}
 
 	virtual void OnKeyCodePressed( KeyCode code )
@@ -842,6 +951,7 @@ public:
 		else if ( code == KEY_DOWN )							Move( 0, 1 );
 		else if ( code == KEY_LEFT )							Move( -1, 0 );
 		else if ( code == KEY_RIGHT )							Move( 1, 0 );
+		else if ( code == KEY_TAB )								ShowTab( 1 - m_iTab, NULL );
 		else BaseClass::OnKeyCodePressed( code );
 	}
 
@@ -850,12 +960,17 @@ public:
 		if ( code != MOUSE_LEFT )
 			return;
 		const int i = HitCell();
+		const int tab = HitTab();
 		if ( i >= 0 )
 			m_iSel = i;
+		else if ( tab >= 0 )
+			ShowTab( tab, NULL );
 		else if ( HitButton( true ) )
 			Finish( true );
 		else if ( HitButton( false ) )
 			Finish( false );
+		else if ( ShowImport() && HitImportButton() )
+			ImportHL2DM();
 	}
 
 	virtual void OnMouseDoublePressed( MouseCode code )
@@ -876,8 +991,10 @@ public:
 	// "ge_facility_backzone" -> "Facility Backzone", "ge_archives_classic" -> "Archives (Classic)"
 	static void NiceName( const char *map, char *out, int len )
 	{
+		// Imported HL2DM maps: "dm_lockdown" -> "Lockdown (HL2DM)"
+		const bool bHL2DM = GEHL2DM_IsImportedMap( map );
 		char buf[128];
-		Q_strncpy( buf, !Q_strnicmp( map, "ge_", 3 ) ? map + 3 : map, sizeof( buf ) );
+		Q_strncpy( buf, !Q_strnicmp( map, "ge_", 3 ) ? map + 3 : ( bHL2DM && !Q_strnicmp( map, "dm_", 3 ) ) ? map + 3 : map, sizeof( buf ) );
 		bool bClassic = false;
 		const int n = Q_strlen( buf );
 		if ( n > 8 && !Q_stricmp( buf + n - 8, "_classic" ) )
@@ -900,7 +1017,7 @@ public:
 				bStart = false;
 			}
 		}
-		Q_snprintf( out, len, bClassic ? "%s (Classic)" : "%s", buf );
+		Q_snprintf( out, len, bHL2DM ? "%s (HL2DM)" : bClassic ? "%s (Classic)" : "%s", buf );
 	}
 
 	virtual void Paint()
@@ -912,6 +1029,43 @@ public:
 		surface()->DrawSetColor( Color( 185, 168, 90, 255 ) );
 		surface()->DrawOutlinedRect( 0, 0, w, h );
 		DrawString( m_hSmallFont, GESS_PX( 12 ), GESS_PX( 8 ), Color( 230, 200, 80, 255 ), "Choose a map" );
+
+		// Import HL2DM maps (until they're imported), and how the last try went
+		{
+			int x0, y0, x1, y1;
+			ImportButtonRect( x0, y0, x1, y1 );
+			if ( ShowImport() )
+			{
+				surface()->DrawSetColor( Color( 52, 52, 52, 255 ) );
+				surface()->DrawFilledRect( x0, y0, x1, y1 );
+				surface()->DrawSetColor( Color( 120, 110, 70, 255 ) );
+				surface()->DrawOutlinedRect( x0, y0, x1, y1 );
+				char szLabel[64];
+				const char *label = GESS_AnyPadPrompt( "Import HL2DM maps (X)", szLabel, sizeof( szLabel ) );
+				DrawString( m_hSmallFont, ( x0 + x1 - TextWide( m_hSmallFont, label ) ) / 2, ( y0 + y1 - surface()->GetFontTall( m_hSmallFont ) ) / 2, Color( 255, 255, 255, 255 ), label );
+			}
+			if ( m_szStatus[0] )
+				DrawString( m_hSmallFont, HasTabs() ? GESS_PX( 370 ) : GESS_PX( 130 ), GESS_PX( 8 ), m_bStatusError ? Color( 255, 120, 100, 255 ) : Color( 140, 220, 140, 255 ), m_szStatus );
+		}
+
+		// GoldenEye / Half-Life 2 tabs, once HL2DM maps are imported
+		if ( HasTabs() )
+		{
+			for ( int t = 0; t < GESS_MAPTAB_COUNT; t++ )
+			{
+				int x0, y0, x1, y1;
+				TabRect( t, x0, y0, x1, y1 );
+				const bool bOn = t == m_iTab;
+				surface()->DrawSetColor( bOn ? Color( 90, 80, 40, 255 ) : Color( 40, 40, 40, 255 ) );
+				surface()->DrawFilledRect( x0, y0, x1, y1 );
+				surface()->DrawSetColor( bOn ? Color( 230, 200, 80, 255 ) : Color( 100, 95, 70, 255 ) );
+				surface()->DrawOutlinedRect( x0, y0, x1, y1 );
+				char szLabel[64];
+				const char *label = GESS_AnyPadPrompt( t == GESS_MAPTAB_GE ? "GoldenEye (LB)" : "Half-Life 2 (RB)", szLabel, sizeof( szLabel ) );
+				DrawString( m_hSmallFont, ( x0 + x1 - TextWide( m_hSmallFont, label ) ) / 2, ( y0 + y1 - surface()->GetFontTall( m_hSmallFont ) ) / 2,
+					bOn ? Color( 255, 230, 120, 255 ) : Color( 190, 190, 190, 255 ), label );
+			}
+		}
 
 		// Thumbnail grid, each with its name under it
 		int cellW, cellH, gx, gy, rows;
@@ -964,7 +1118,19 @@ public:
 			const int pw = w - px - GESS_PX( 14 );
 			const int pTop = GESS_PX( 34 );
 			const int ph = pw / 2;	// the loading screens are 2:1
-			DrawImage( LoadingImage( m_Maps[m_iSel].Get() ), px, pTop, pw, ph );
+			// HL2DM maps have no loading screens: the picture taken in the game the first time
+			// it was played, like GoldenEye's; else HL2DM's own picture of the map, square in the middle
+			char preview[160];
+			if ( GEHL2DM_GetMapPicture( m_Maps[m_iSel].Get(), true, preview, sizeof( preview ) ) )
+				DrawImage( preview, px, pTop, pw, ph );
+			else if ( GEHL2DM_GetMapPreview( m_Maps[m_iSel].Get(), preview, sizeof( preview ) ) )
+			{
+				surface()->DrawSetColor( Color( 0, 0, 0, 255 ) );
+				surface()->DrawFilledRect( px, pTop, px + pw, pTop + ph );
+				DrawImage( preview, px + ( pw - ph ) / 2, pTop, ph, ph );
+			}
+			else
+				DrawImage( LoadingImage( m_Maps[m_iSel].Get() ), px, pTop, pw, ph );
 			surface()->DrawSetColor( Color( 185, 168, 90, 255 ) );
 			surface()->DrawOutlinedRect( px - 1, pTop - 1, px + pw + 1, pTop + ph + 1 );
 
@@ -993,10 +1159,76 @@ public:
 			DrawString( m_hSmallFont, ( x0 + x1 - TextWide( m_hSmallFont, label ) ) / 2, ( y0 + y1 - surface()->GetFontTall( m_hSmallFont ) ) / 2, Color( 255, 255, 255, 255 ), label );
 		}
 
-		DrawString( m_hSmallFont, GESS_PX( 12 ), h - GESS_PX( 22 ), Color( 190, 190, 190, 255 ), "D-pad / stick: move   A: choose   B: cancel" );
+		if ( !ShowImport() )
+		{
+			char szHint[128];
+			DrawString( m_hSmallFont, GESS_PX( 12 ), h - GESS_PX( 22 ), Color( 190, 190, 190, 255 ), GESS_AnyPadPrompt(
+				HasTabs() ? "Right stick: move   LB / RB: GoldenEye / Half-Life 2   RT: choose   B: cancel" : "Right stick: move   RT: choose   B: cancel", szHint, sizeof( szHint ) ) );
+		}
 	}
 
 private:
+	enum { GESS_MAPTAB_GE = 0, GESS_MAPTAB_HL2, GESS_MAPTAB_COUNT };
+
+	// Tabs only once there are HL2DM maps to split off
+	bool HasTabs() const
+	{
+		for ( int i = 0; i < m_AllMaps.Count(); i++ )
+		{
+			if ( GEHL2DM_IsImportedMap( m_AllMaps[i].Get() ) )
+				return true;
+		}
+		return false;
+	}
+
+	// Fills the grid with one tab's maps, selecting select (or the first)
+	void ShowTab( int tab, const char *select )
+	{
+		if ( !HasTabs() )
+			tab = GESS_MAPTAB_GE;
+		if ( tab == m_iTab && m_Maps.Count() > 0 && !select )
+			return;
+		m_iTab = tab;
+		m_Maps.RemoveAll();
+		m_iSel = 0;
+		m_iFirstRow = 0;
+		const bool bTabs = HasTabs();
+		for ( int i = 0; i < m_AllMaps.Count(); i++ )
+		{
+			const bool bHL2 = GEHL2DM_IsImportedMap( m_AllMaps[i].Get() );
+			if ( bTabs && bHL2 != ( tab == GESS_MAPTAB_HL2 ) )
+				continue;
+			if ( select && !Q_stricmp( m_AllMaps[i].Get(), select ) )
+				m_iSel = m_Maps.Count();
+			m_Maps.AddToTail( m_AllMaps[i] );
+		}
+	}
+
+	void TabRect( int tab, int &x0, int &y0, int &x1, int &y1 )
+	{
+		x0 = GESS_PX( 120 ) + tab * GESS_PX( 120 );
+		x1 = x0 + GESS_PX( 112 );
+		y0 = GESS_PX( 5 );
+		y1 = GESS_PX( 27 );
+	}
+
+	int HitTab()
+	{
+		if ( !HasTabs() )
+			return -1;
+		int mx, my;
+		input()->GetCursorPos( mx, my );
+		ScreenToLocal( mx, my );
+		for ( int t = 0; t < GESS_MAPTAB_COUNT; t++ )
+		{
+			int x0, y0, x1, y1;
+			TabRect( t, x0, y0, x1, y1 );
+			if ( mx >= x0 && mx < x1 && my >= y0 && my < y1 )
+				return t;
+		}
+		return -1;
+	}
+
 	void Move( int dx, int dy )
 	{
 		const int count = m_Maps.Count();
@@ -1019,6 +1251,7 @@ private:
 	void Finish( bool bAccepted )
 	{
 		SetVisible( false );
+		m_szStatus[0] = '\0';
 		KeyValues *kv = new KeyValues( "MapPicked" );
 		kv->SetInt( "accepted", bAccepted ? 1 : 0 );
 		kv->SetString( "map", ( bAccepted && m_Maps.IsValidIndex( m_iSel ) ) ? m_Maps[m_iSel].Get() : "" );
@@ -1079,13 +1312,32 @@ private:
 		return mx >= x0 && mx < x1 && my >= y0 && my < y1;
 	}
 
+	// Left of Choose
+	void ImportButtonRect( int &x0, int &y0, int &x1, int &y1 )
+	{
+		ButtonRect( true, x0, y0, x1, y1 );
+		x1 = x0 - GESS_PX( 10 );
+		x0 = x1 - GESS_PX( 200 );
+	}
+
+	bool HitImportButton()
+	{
+		int mx, my;
+		input()->GetCursorPos( mx, my );
+		ScreenToLocal( mx, my );
+		int x0, y0, x1, y1;
+		ImportButtonRect( x0, y0, x1, y1 );
+		return mx >= x0 && mx < x1 && my >= y0 && my < y1;
+	}
+
 	// The image's name under materials/vgui/, or the default when the map has none
+	// (an imported Half-Life 2 map without HL2DM's own: the one taken in the game)
 	static void ThumbImage( const char *map, char *out, int len )
 	{
 		Q_snprintf( out, len, "materials/vgui/maps/menu_thumb_%s.vmt", map );
 		if ( filesystem->FileExists( out, "GAME" ) )
 			Q_snprintf( out, len, "maps/menu_thumb_%s", map );
-		else
+		else if ( !GEHL2DM_GetMapPicture( map, false, out, len ) )
 			Q_strncpy( out, "maps/menu_thumb_default", len );
 	}
 
@@ -1139,7 +1391,11 @@ private:
 		surface()->DrawPrintText( wbuf, wcslen( wbuf ) );
 	}
 
-	CUtlVector<CUtlString> m_Maps;
+	CUtlVector<CUtlString> m_AllMaps;	// Every map the menu offers
+	CUtlVector<CUtlString> m_Maps;		// The ones on the tab shown (all of them when there are no tabs)
+	int		m_iTab;
+	char	m_szStatus[256];
+	bool	m_bStatusError;
 	char	m_szImage[160];
 	int		m_iSel;
 	int		m_iCols;
@@ -1154,6 +1410,14 @@ private:
 //-----------------------------------------------------------------------------
 // Shown the first time the Split Screen menu opens (until "Don't show this again")
 //-----------------------------------------------------------------------------
+static ConVar ges_ss_menu_pick_is_host( "ges_ss_menu_pick_is_host", "1", FCVAR_ARCHIVE, "Split screen: 1 makes the profile picked (or created) on the Split Screen menu's Profiles page player 1's, the player driving the menus." );
+// Player 1's own profile can't be deleted while it's locked in (see LockHostLobbyProfile)
+static bool GESS_CanDeleteProfile( int profile )
+{
+	return profile >= 0 && profile < GESSProfiles()->Count()
+		&& !( GESplitScreenClient()->IsHostLobbyProfileLocked() && GESplitScreenClient()->GetSlotProfile( 0 ) == profile );
+}
+
 ConVar ges_ss_hide_intro( "ges_ss_hide_intro", "0", FCVAR_ARCHIVE, "1: don't show the split screen introduction when the Split Screen menu opens." );
 
 class CGESSIntroPanel : public vgui::Panel
@@ -1258,14 +1522,15 @@ public:
 		DrawString( m_hFont, bx0 + pad, y, Color( 230, 200, 80, 255 ), "Split screen is played with controllers" );
 		y += surface()->GetFontTall( m_hFont ) + GESS_PX( 12 );
 
-		DrawWrapped( m_hSmallFont, bx0 + pad, y, bx1 - bx0 - pad * 2, by1 - y - GESS_PX( 90 ), Color( 230, 230, 230, 255 ),
+		char szHelpText[1024];
+		DrawWrapped( m_hSmallFont, bx0 + pad, y, bx1 - bx0 - pad * 2, by1 - y - GESS_PX( 90 ), Color( 230, 230, 230, 255 ), GESS_AnyPadPrompt(
 			"Keyboard and mouse are turned off during split screen matches (Esc and the console still work).\n"
 			"\n"
-			"Player 1 is the first controller to press a button. The other players press START here to join.\n"
+			"Player 1 is the first controller to press START. The other players press START here to join.\n"
 			"\n"
-			"Everyone chooses their profile here with LB / RB. Y switches between the Profiles and Match pages, where player 1 sets how many players share each display.\n"
+			"Everyone chooses their profile here with left / right on the d-pad, then presses A to accept it (a match starts only once everyone has). The tabs at the top switch between the Profiles and Match pages, where player 1 sets how many players share each display.\n"
 			"\n"
-			"When the match loads, each player takes their screen with the right trigger (and picks a team with the left stick). The match starts once everyone is in." );
+			"When the match loads, each player takes their screen with the right trigger (and picks a team with the left stick). The match starts once everyone is in.", szHelpText, sizeof( szHelpText ) ) );
 
 		// "Don't show this again" tick box and OK
 		int x0, y0, x1, y1;
@@ -1292,7 +1557,8 @@ public:
 		for ( int t = GESS_PX( 2 ); t <= GESS_PX( 3 ); t++ )
 			surface()->DrawOutlinedRect( x0 - t, y0 - t, x1 + t, y1 + t );
 
-		DrawString( m_hSmallFont, bx0 + pad, by1 - GESS_PX( 22 ), Color( 190, 190, 190, 255 ), "D-pad: move   A: select   B: close" );
+		char szHint[64];
+		DrawString( m_hSmallFont, bx0 + pad, by1 - GESS_PX( 22 ), Color( 190, 190, 190, 255 ), GESS_AnyPadPrompt( "Right stick: move   RT: select   B: close", szHint, sizeof( szHint ) ) );
 	}
 
 private:
@@ -1575,9 +1841,38 @@ public:
 //-----------------------------------------------------------------------------
 // The local players, in the top right corner of the screen while the Split
 // Screen menu is open (on every page): a small gamepad with the player number,
-// their profile name and character, and what they can do. LB / RB (change
-// profile) and START (join / leave) are read in ge_splitscreen_client.cpp.
+// their profile name and character, and what they can do. D-pad left / right (change
+// profile, or "Leave") and START (join) are read in ge_splitscreen_client.cpp.
 //-----------------------------------------------------------------------------
+// The panel that holds the app-modal input lock while player 1 takes control (CGESSPadHint):
+// nothing else takes mouse or keyboard input meanwhile
+static vgui::VPANEL g_GESSInputLockPanel = 0;
+
+// Player 1 has pressed START and is choosing their profile in the Players list on its
+// own (no other window opens until they accept it with A)
+static bool GESS_IsHostPickingProfile()
+{
+	CGESplitScreenClient *pSS = GESplitScreenClient();
+	return pSS->IsMenuInputLocked() && !pSS->IsWaitingForHostPad() && pSS->GetSlotPad( 0 ) >= 0;
+}
+
+static bool g_bGESSPlayerListShown = false;
+bool GESS_IsLobbyPickerShown()
+{
+	return g_bGESSPlayerListShown || GESS_IsSplitScreenMenuOpen();
+}
+
+// The Split Screen menu is being opened by itself (player 1 just settled), not by someone:
+// it comes up on the Match page with nothing in front of it (no intro box)
+static bool g_bGESSAutoOpen = false;
+
+// Our overlays may come to the front unless someone else's modal dialog is up
+static bool GESS_CanMoveToFront()
+{
+	const vgui::VPANEL modal = vgui::input()->GetAppModalSurface();
+	return !modal || modal == g_GESSInputLockPanel;
+}
+
 class CGESSPlayerList : public vgui::Panel
 {
 	DECLARE_CLASS_SIMPLE( CGESSPlayerList, vgui::Panel );
@@ -1594,6 +1889,8 @@ public:
 		m_hNameFont = m_hSmallFont = m_hNumberFont = INVALID_FONT;
 		m_iFontScreenTall = 0;
 		m_iRows = 0;
+		for ( int i = 0; i < PIC_COUNT; i++ )
+			m_iTextures[i] = -1;
 		vgui::ivgui()->AddTickSignal( GetVPanel(), 0 );
 	}
 
@@ -1603,11 +1900,16 @@ public:
 	// closing or a match starting, without OnClose)
 	virtual void OnTick()
 	{
-		const bool bShow = m_hMenu.Get() && m_hMenu->IsVisible() && enginevgui->IsGameUIVisible();
+		// (and on its own, on the main menu, while player 1 picks their profile after START)
+		const bool bMainMenu = enginevgui->IsGameUIVisible() && !engine->IsDrawingLoadingImage() &&
+			( !engine->IsInGame() || engine->IsLevelMainMenuBackground() );
+		const bool bShow = enginevgui->IsGameUIVisible() &&
+			( ( m_hMenu.Get() && m_hMenu->IsVisible() ) || ( bMainMenu && GESS_IsHostPickingProfile() ) );
+		g_bGESSPlayerListShown = bShow;
 		if ( bShow != IsVisible() )
 		{
 			SetVisible( bShow );
-			if ( bShow && !vgui::input()->GetAppModalSurface() )
+			if ( bShow && GESS_CanMoveToFront() )
 				MoveToFront();
 		}
 		if ( bShow )
@@ -1664,12 +1966,12 @@ public:
 		{
 			textW = Max( textW, TextWide( m_hNameFont, m_Rows[i].name ) );
 			textW = Max( textW, TextWide( m_hSmallFont, m_Rows[i].state ) );
-			textW = Max( textW, TextWide( m_hSmallFont, m_Rows[i].cal ) );
 		}
 		const int w = Max( sw / 6, pad * 3 + iconW + textW );
-		const int h = pad + nameTall + pad / 2 + m_iRows * ( rowTall + pad / 2 ) + pad / 2 + smallTall + pad;
+		const int h = pad + nameTall + pad / 2 + BoxCount() * ( rowTall + pad / 2 ) + pad / 2 + smallTall + pad;
 		const int margin = Max( 8, sh / 54 );
-		SetBounds( sw - w - margin, margin, w, h );
+		// Bottom right of the screen, above the version label in the corner
+		SetBounds( sw - w - margin, GESS_VersionLabelTop() - h - margin, w, h );
 		Repaint();
 	}
 
@@ -1701,18 +2003,31 @@ public:
 			surface()->DrawSetColor( row.slot == 0 ? Color( 150, 125, 50, 90 ) : ( row.bIn ? Color( 70, 85, 110, 110 ) : Color( 45, 45, 45, 110 ) ) );
 			surface()->DrawFilledRect( pad / 2, y, w - pad / 2, y + rowTall );
 
-			DrawGamepad( pad, y + 2, iconW, rowTall - 4, row.slot + 1, row.bIn, row.slot == 0 );
+			// Box around the row: gold for player 1, blue for joined players,
+			// grey for a controller that can still press START
+			DrawBox( pad / 2, y, w - pad / 2, y + rowTall, row.slot == 0 ? Color( 230, 200, 80, 255 ) : ( row.bIn ? Color( 150, 165, 190, 255 ) : Color( 110, 110, 110, 255 ) ) );
+
+			DrawGamepad( pad, y + 2, iconW, rowTall - 4, row.pad, row.slot, row.bIn );
 
 			const int tx = pad * 2 + iconW;
-			const int ty = y + ( rowTall - nameTall - smallTall * 2 - 4 ) / 2;
-			DrawString( m_hNameFont, tx, ty, Color( 255, 255, 255, row.bIn ? 255 : 150 ), row.name );
-			DrawString( m_hSmallFont, tx, ty + nameTall + 2, row.bIn ? Color( 200, 200, 200, 255 ) : Color( 230, 200, 80, 255 ), row.state );
-			if ( row.cal[0] )
-			{
-				// Stick calibration: the R3 hint grey, in progress yellow, done green
-				const Color calColor = row.calState == 1 ? Color( 240, 210, 90, 255 ) : ( row.calState == 2 ? Color( 120, 220, 120, 255 ) : Color( 150, 150, 150, 255 ) );
-				DrawString( m_hSmallFont, tx, ty + nameTall + smallTall + 4, calColor, row.cal );
-			}
+			const int ty = y + ( rowTall - nameTall - smallTall - 2 ) / 2;
+			DrawString( m_hNameFont, tx, ty, row.bLeave ? Color( 230, 50, 50, 255 ) : Color( 255, 255, 255, row.bIn ? 255 : 150 ), row.name );
+			// Not accepted yet: the hint pulses gold. Accepted: green.
+			Color stateCol = row.bIn ? Color( 200, 200, 200, 255 ) : Color( 230, 200, 80, 255 );
+			if ( row.bIn && row.bUnaccepted )
+				stateCol = Color( 255, 210, 80, 170 + (int)( 85.0f * sinf( (float) Plat_FloatTime() * 4.0f ) ) );
+			else if ( row.bIn && !row.bLeave && row.slot >= 0 && row.pad >= 0 )
+				stateCol = Color( 120, 225, 130, 255 );
+			DrawString( m_hSmallFont, tx, ty + nameTall + 2, stateCol, row.state );
+			y += rowTall + pad / 2;
+		}
+
+		// Empty boxes for the player slots nobody has filled yet
+		for ( int i = m_iRows; i < BoxCount(); i++ )
+		{
+			surface()->DrawSetColor( Color( 45, 45, 45, 60 ) );
+			surface()->DrawFilledRect( pad / 2, y, w - pad / 2, y + rowTall );
+			DrawBox( pad / 2, y, w - pad / 2, y + rowTall, Color( 95, 95, 95, 255 ) );
 			y += rowTall + pad / 2;
 		}
 
@@ -1723,18 +2038,36 @@ private:
 	struct Row_t
 	{
 		int  slot;
+		int  pad;			// Its controller, -1 = none
 		bool bIn;			// Playing / ready, rather than a controller that can join
+		bool bLeave;		// On the "Leave" entry (red): not a profile
+		bool bUnaccepted;	// Joined but hasn't pressed A to accept their profile yet
 		char name[96];		// Profile - character
 		char state[96];
-		char cal[96];		// Stick calibration: "Press R3..." or how it's going
-		int  calState;		// 0 hint, 1 calibrating, 2 done
 	};
 
-	static const char *HintText() { return "LB / RB: change profile    START: join / leave"; }
+	static const char *HintText()
+	{
+		static char s_szHint[96];
+		if ( GESS_IsHostPickingProfile() )
+			return GESS_SlotPadPrompt( "Player 1: D-pad L / R: profile    A: accept", 0, s_szHint, sizeof( s_szHint ) );
+		return GESS_AnyPadPrompt( "START: join    D-pad L / R: profile    A: accept    Leave + RT: leave", s_szHint, sizeof( s_szHint ) );
+	}
 
 	static int IconWide( int rowTall ) { return ( rowTall - 4 ) * 3 / 2; }
 
 	int FontTall( HFont font ) { return font != INVALID_FONT ? surface()->GetFontTall( font ) : 14; }
+
+	// One box per possible player, filled from the top as players join
+	int BoxCount() const { return Max( m_iRows, (int)GES_SS_MAX_PLAYERS ); }
+
+	// A 2 pixel outline along the inside of the rectangle
+	void DrawBox( int x0, int y0, int x1, int y1, Color col )
+	{
+		surface()->DrawSetColor( col );
+		surface()->DrawOutlinedRect( x0, y0, x1, y1 );
+		surface()->DrawOutlinedRect( x0 + 1, y0 + 1, x1 - 1, y1 - 1 );
+	}
 
 	static void CharacterName( const char *ident, char *out, int outLen )
 	{
@@ -1775,18 +2108,23 @@ private:
 			Row_t &row = m_Rows[m_iRows++];
 			row.slot = slot;
 			row.bIn = !bEmpty;
-			row.cal[0] = 0;
-			row.calState = 0;
-			if ( bPad )
-			{
-				GESSGamepads()->GetCalibrationPrompt( pad, row.cal, sizeof( row.cal ) );
-				row.calState = GESSGamepads()->IsCalibrating( pad ) ? 1 : ( !Q_strncmp( row.cal, "Calibrated", 10 ) ? 2 : 0 );
-			}
+			row.pad = bPad ? pad : -1;
+			row.bLeave = false;
+			row.bUnaccepted = !bEmpty && !pSS->IsSlotProfileAccepted( slot );
 
 			if ( bEmpty )
 			{
 				Q_strncpy( row.name, VarArgs( "Controller %d", pad + 1 ), sizeof( row.name ) );
-				Q_strncpy( row.state, "Press START to join", sizeof( row.state ) );
+				Q_strncpy( row.state, GESS_IsHostPickingProfile() ? "Wait for player 1" : "Press START to join", sizeof( row.state ) );
+				continue;
+			}
+
+			// "Leave" looks like a profile in the list, in red, but isn't one
+			if ( slot > 0 && pSS->IsSlotOnLeave( slot ) )
+			{
+				row.bLeave = true;
+				Q_strncpy( row.name, "Leave", sizeof( row.name ) );
+				Q_strncpy( row.state, bPad ? "RT: leave    D-pad L / R: profile" : "Leave", sizeof( row.state ) );
 				continue;
 			}
 
@@ -1795,77 +2133,110 @@ private:
 			CharacterName( p ? p->character : CHAR_RANDOM_IDENT, character, sizeof( character ) );
 			Q_snprintf( row.name, sizeof( row.name ), "%s - %s", pSS->GetSlotName( slot ), character );
 
-			if ( slot == 0 )
-				Q_strncpy( row.state, bPad ? "Ready - LB / RB: profile" : "Ready (keyboard)", sizeof( row.state ) );
+			if ( slot == 0 && pSS->IsHostLobbyProfileLocked() )
+				Q_strncpy( row.state, "Ready - profile accepted", sizeof( row.state ) );
+			else if ( slot == 0 && bPad && !row.bUnaccepted )
+				Q_strncpy( row.state, "Ready - D-pad L / R: change profile", sizeof( row.state ) );	// (Profiles page: unlocked)
+			else if ( slot == 0 )
+				Q_strncpy( row.state, bPad ? "D-pad L / R: profile    A: accept" : "Ready (keyboard)", sizeof( row.state ) );
 			else if ( pSS->GetSlotState( slot ) == GESS_SLOT_CHOOSING )
 				Q_strncpy( row.state, "Choosing a profile", sizeof( row.state ) );
+			else if ( row.bUnaccepted )
+				Q_strncpy( row.state, "D-pad L / R: profile    A: accept", sizeof( row.state ) );
 			else
-				Q_strncpy( row.state, bPad ? "Ready - START: leave" : "Ready (no controller)", sizeof( row.state ) );
+				Q_strncpy( row.state, bPad ? "Ready - profile accepted" : "Ready (no controller)", sizeof( row.state ) );
 		}
 
 		if ( GESSGamepads()->GetMaxPads() == 0 && m_iRows < GES_SS_MAX_PLAYERS )
 		{
 			Row_t &row = m_Rows[m_iRows++];
 			row.slot = -1;
+			row.pad = -1;
 			row.bIn = false;
-			row.cal[0] = 0;
-			row.calState = 0;
+			row.bLeave = false;
+			row.bUnaccepted = false;
 			Q_strncpy( row.name, "No controller support", sizeof( row.name ) );
 			Q_strncpy( row.state, "SDL2 or XInput not found", sizeof( row.state ) );
 		}
+
+		// Button names as each player's own controller is marked
+		for ( int i = 0; i < m_iRows; i++ )
+		{
+			Row_t &row = m_Rows[i];
+			if ( row.slot < 0 )
+				continue;
+			char buf[96];
+			Q_strncpy( row.state, GESS_SlotPadPrompt( row.state, row.slot, buf, sizeof( buf ) ), sizeof( row.state ) );
+		}
 	}
 
-	// A small controller: body, two grips, and the player number in the middle
-	void DrawGamepad( int x, int y, int w, int h, int number, bool bIn, bool bHost )
+	// The controller's picture (Pad Hub's Xbox 360 / Xbox One / PS4 / PS5 art) with its
+	// lights showing the player: a PS4 / PS5 light bar in the player's colour (as the
+	// real one is lit), an Xbox 360 ring quadrant for its XInput slot (Windows lights
+	// that, so it's the pad's own slot). Fitted in the old drawn pad's box.
+	enum { PIC_X360, PIC_XONE, PIC_PS4, PIC_PS5, PIC_X360_Q1, PIC_PS4_BAR = PIC_X360_Q1 + 4, PIC_PS5_BAR, PIC_COUNT };
+
+	int Texture( int pic )
 	{
-		if ( number <= 0 )
+		static const char *s_pszFiles[PIC_COUNT] =
+		{
+			"VGUI/splitscreen/pad_x360", "VGUI/splitscreen/pad_xone", "VGUI/splitscreen/pad_ps4", "VGUI/splitscreen/pad_ps5",
+			"VGUI/splitscreen/pad_x360_q1", "VGUI/splitscreen/pad_x360_q2", "VGUI/splitscreen/pad_x360_q3", "VGUI/splitscreen/pad_x360_q4",
+			"VGUI/splitscreen/pad_ps4_bar", "VGUI/splitscreen/pad_ps5_bar",
+		};
+		if ( m_iTextures[pic] < 0 )
+		{
+			m_iTextures[pic] = surface()->CreateNewTextureID();
+			surface()->DrawSetTextureFile( m_iTextures[pic], s_pszFiles[pic], true, false );
+		}
+		return m_iTextures[pic];
+	}
+
+	void DrawPic( int pic, int x0, int y0, int x1, int y1, Color col )
+	{
+		surface()->DrawSetColor( col );
+		surface()->DrawSetTexture( Texture( pic ) );
+		// The picture is the top 256x192 of its 256x256 texture
+		surface()->DrawTexturedSubRect( x0, y0, x1, y1, 0.0f, 0.0f, 1.0f, 0.75f );
+	}
+
+	void DrawGamepad( int x, int y, int w, int h, int pad, int slot, bool bIn )
+	{
+		if ( slot < 0 || pad < 0 )
 			return;
 
-		const Color body = bHost ? Color( 200, 170, 70, 255 ) : ( bIn ? Color( 150, 165, 190, 255 ) : Color( 110, 110, 110, 255 ) );
-		const Color dark( 20, 20, 20, 255 );
+		CGESSGamepads *pPads = GESSGamepads();
+		const int type = pPads->GetPadType( pad ), sdlType = pPads->GetPadSDLType( pad );
+		int pic = PIC_X360;
+		if ( type == GESS_PADTYPE_PS5 )
+			pic = PIC_PS5;
+		else if ( type == GESS_PADTYPE_PS4 )
+			pic = PIC_PS4;
+		else if ( sdlType == 2 )
+			pic = PIC_XONE;
 
-		// The silhouette: shoulders, body, and two grips hanging below the
-		// outer thirds. Drawn black one pixel bigger first, so it has one outline.
-		const int shoulderTop = y + 1, bodyTop = y + h / 8, bodyBottom = y + h * 5 / 8, gripMid = y + h * 13 / 16;
-		const int gripW = Max( 4, w * 3 / 10 ), gripInset = Max( 1, w / 24 ), shoulderW = Max( 3, w / 4 );
-		const int lowerW = Max( 3, gripW * 3 / 4 );
-		struct { int x0, y0, x1, y1; } parts[] = {
-			{ x + w / 10, shoulderTop, x + w / 10 + shoulderW, bodyTop + 1 },				// LB
-			{ x + w - w / 10 - shoulderW, shoulderTop, x + w - w / 10, bodyTop + 1 },		// RB
-			{ x, bodyTop, x + w, bodyBottom },												// body
-			{ x + gripInset, bodyTop, x + gripInset + gripW, gripMid },						// left grip
-			{ x + w - gripInset - gripW, bodyTop, x + w - gripInset, gripMid },				// right grip
-			{ x + gripInset, gripMid - 1, x + gripInset + lowerW, y + h },					// grip ends, narrower
-			{ x + w - gripInset - lowerW, gripMid - 1, x + w - gripInset, y + h },
-		};
-		surface()->DrawSetColor( dark );
-		for ( int i = 0; i < ARRAYSIZE( parts ); i++ )
-			surface()->DrawFilledRect( parts[i].x0 - 1, parts[i].y0 - 1, parts[i].x1 + 1, parts[i].y1 + 1 );
-		for ( int i = 0; i < ARRAYSIZE( parts ); i++ )
+		// 4:3 picture, as tall as the box, centred
+		const int pw = Min( w, h * 4 / 3 ), ph = pw * 3 / 4;
+		const int x0 = x + ( w - pw ) / 2, y0 = y + ( h - ph ) / 2;
+		// Controllers that haven't joined are greyed out
+		const int a = bIn ? 255 : 130;
+		const Color tint = bIn ? Color( 255, 255, 255, a ) : Color( 170, 170, 170, a );
+		DrawPic( pic, x0, y0, x0 + pw, y0 + ph, tint );
+
+		// Its lights
+		const int xinput = pPads->GetPadXInput( pad );
+		if ( pic == PIC_X360 && xinput >= 1 && xinput <= 4 && ( sdlType == 1 || type == GESS_PADTYPE_XBOX ) )
+			DrawPic( PIC_X360_Q1 + xinput - 1, x0, y0, x0 + pw, y0 + ph, Color( 255, 255, 255, a ) );
+		else if ( pic == PIC_PS4 || pic == PIC_PS5 )
 		{
-			// Shoulder buttons a little darker than the body
-			surface()->DrawSetColor( i < 2 ? Color( body.r() * 3 / 4, body.g() * 3 / 4, body.b() * 3 / 4, 255 ) : body );
-			surface()->DrawFilledRect( parts[i].x0, parts[i].y0, parts[i].x1, parts[i].y1 );
+			const bool bLit = bIn || slot == 0;
+			if ( bLit )
+			{
+				Color c = GESS_PlayerLightColor( slot );
+				c[3] = a;
+				DrawPic( pic == PIC_PS4 ? PIC_PS4_BAR : PIC_PS5_BAR, x0, y0, x0 + pw, y0 + ph, c );
+			}
 		}
-
-		// D-pad on the left, four face buttons on the right
-		const int cy = ( bodyTop + bodyBottom ) / 2;
-		const int arm = Max( 2, ( bodyBottom - bodyTop ) / 4 ), thick = Max( 1, arm * 2 / 3 );
-		const int lx = x + gripInset + gripW / 2, rx = x + w - gripInset - gripW / 2;
-		surface()->DrawSetColor( dark );
-		surface()->DrawFilledRect( lx - arm, cy - thick / 2, lx + arm + 1, cy - thick / 2 + thick );
-		surface()->DrawFilledRect( lx - thick / 2, cy - arm, lx - thick / 2 + thick, cy + arm + 1 );
-		const int dot = Max( 2, arm * 2 / 3 );
-		surface()->DrawFilledRect( rx - dot / 2, cy - arm - dot / 2, rx - dot / 2 + dot, cy - arm - dot / 2 + dot );
-		surface()->DrawFilledRect( rx - dot / 2, cy + arm - dot / 2, rx - dot / 2 + dot, cy + arm - dot / 2 + dot );
-		surface()->DrawFilledRect( rx - arm - dot / 2, cy - dot / 2, rx - arm - dot / 2 + dot, cy - dot / 2 + dot );
-		surface()->DrawFilledRect( rx + arm - dot / 2, cy - dot / 2, rx + arm - dot / 2 + dot, cy - dot / 2 + dot );
-
-		// Player number in the middle
-		char num[8];
-		Q_snprintf( num, sizeof( num ), "%d", number );
-		const int nw = TextWide( m_hNumberFont, num ), nt = FontTall( m_hNumberFont );
-		DrawString( m_hNumberFont, x + ( w - nw ) / 2, cy - nt / 2, dark, num );
 	}
 
 	int TextWide( HFont font, const char *text )
@@ -1892,6 +2263,7 @@ private:
 	}
 
 	vgui::PHandle m_hMenu;
+	int   m_iTextures[PIC_COUNT];	// -1 until first drawn
 	HFont m_hNameFont, m_hSmallFont, m_hNumberFont;
 	int   m_iFontScreenTall;
 	Row_t m_Rows[GES_SS_MAX_PLAYERS + 1];
@@ -1951,6 +2323,7 @@ public:
 	MESSAGE_FUNC_PARAMS( OnCharacterPicked, "CharacterPicked", data );
 	MESSAGE_FUNC_PARAMS( OnMapPicked, "MapPicked", data );
 	MESSAGE_FUNC_PARAMS( OnCustomCharPicked, "CustomCharPicked", data );
+	MESSAGE_FUNC_PARAMS( OnHL2DMImported, "HL2DMImported", data );
 
 private:
 	void SetPage( int page );
@@ -1969,6 +2342,11 @@ private:
 	void UpdateSensitivityLabel();
 	void UpdateCharacterButton();
 	const char *GetSelectedCharacter();
+	void FillCharacterList();
+	void FillMapList();
+	void FillWeaponList();
+	void SelectWeaponSet( const char *ident );
+	void ImportHL2Weapons();
 
 	// Match page
 	void LoadMatchIntoControls();
@@ -1978,6 +2356,8 @@ private:
 
 	int			m_iPage;
 	bool		m_bLoading;
+	bool		m_bPadOnImport;			// A controller stepped onto the weapons import: A runs it
+	char		m_szWeaponsStatus[256];	// How the weapons import went
 
 	// Common
 	Button		*m_pTabs[GESS_PAGE_COUNT];
@@ -1998,6 +2378,27 @@ private:
 	CGESSCharacterPicker *m_pCharPicker;
 	CGECustomCharPicker *m_pCustomPicker;		// Opened by the "Custom" character
 	CGESSIntroPanel *m_pIntro;
+
+	// Player 1 accepts their profile with A before leaving the Profiles page, and
+	// everyone who joined accepts theirs before a match can start
+	bool		HostMustAccept() const;
+	void		PaintAcceptBanner();
+public:
+	// Drop-down lists: opened by A / RT on one (or a click). The stick / d-pad moves
+	// through the list and A / RT chooses, B cancels (or the mouse, with a click)
+	ComboBox	*GetOpenDropdown();
+	// The gold box's middle (or the highlighted choice of an open list), in screen pixels
+	bool		GetFocusPoint( int &x, int &y );
+private:
+	void		OpenDropdown( ComboBox *pCombo );
+	void		StepDropdown( ComboBox *pCombo, int dir );
+	void		FollowMouse();
+	int			m_iLastMouseX, m_iLastMouseY;	// FollowMouse
+	void		UpdateStartButton();
+	int			m_iShownHostProfile;	// Player 1's profile the Profiles page last followed
+	bool		m_bShownHostLocked;
+	float		m_flAcceptFlashUntil;	// Tried to move on (or start) before accepting: flash the hint
+	char		m_szStartText[96];
 
 	// Profiles
 	int			m_iEditing;
@@ -2079,8 +2480,13 @@ CGESplitScreenMenu::CGESplitScreenMenu( vgui::VPANEL parent ) : BaseClass( NULL,
 	m_iPage = GESS_PAGE_PROFILES;
 	m_bLoading = false;
 	m_iEditing = -1;
+	m_iShownHostProfile = -1;
+	m_bShownHostLocked = false;
+	m_flAcceptFlashUntil = 0;
+	m_szStartText[0] = '\0';
 	m_iFocus = 0;
 	m_bPadFocusShown = false;
+	m_iLastMouseX = m_iLastMouseY = -1;
 
 	m_pTabs[GESS_PAGE_PROFILES] = new Button( this, "TabProfiles", "Profiles", this, "page0" );
 	m_pTabs[GESS_PAGE_MATCH] = new Button( this, "TabMatch", "Match", this, "page1" );
@@ -2113,7 +2519,7 @@ CGESplitScreenMenu::CGESplitScreenMenu( vgui::VPANEL parent ) : BaseClass( NULL,
 
 	m_pInvert = new CheckButton( this, "Invert", "Invert look up/down" );
 
-	m_pHelp = new Label( this, "Help", "Players press START on their controller to get ready (they appear in the top right), or to join during a game. LB / RB change each player's profile." );
+	m_pHelp = new Label( this, "Help", "Players press START on their controller to get ready (they appear in the top right), or to join during a game. Left / right on the d-pad change each player's profile." );
 	m_pHelp->SetWrap( true );
 	m_pHelp->SetContentAlignment( Label::a_northwest );
 	m_pSaveButton = new Button( this, "SaveButton", "Save", this, "save" );
@@ -2224,7 +2630,7 @@ CGESplitScreenMenu::CGESplitScreenMenu( vgui::VPANEL parent ) : BaseClass( NULL,
 		cheats.AddToTail( cheatPanels[i] );
 
 	// ---- Common ----
-	m_pPadHint = new Label( this, "PadHint", "D-pad: move   Left/Right: change   A: select   B: close   Y: Profiles / Match   START: join   LB/RB: your profile" );
+	m_pPadHint = new Label( this, "PadHint", "Right stick: move   RT or A: select / open list   B: close   START: join   D-pad L / R: profile" );
 	m_pPadHint->SetContentAlignment( Label::a_center );
 	m_pCloseButton = new Button( this, "CloseButton", "Close", this, "close" );
 
@@ -2286,8 +2692,14 @@ void CGESplitScreenMenu::AddNav( Panel *panel, GESSNavType_t type, int page, int
 
 void CGESplitScreenMenu::OpenPage( int page )
 {
+	// Opening the menu straight on a page isn't moving on from the Profiles page
+	// (that locks player 1's profile in, see SetPage)
 	if ( !IsVisible() )
+	{
+		m_iPage = clamp( page, 0, GESS_PAGE_COUNT - 1 );
 		Activate();
+		return;
+	}
 	SetPage( page );
 }
 
@@ -2299,7 +2711,8 @@ void CGESplitScreenMenu::Activate()
 		return;
 
 	// First time: how split screen is played (until "Don't show this again")
-	if ( !ges_ss_hide_intro.GetBool() )
+	// (not while player 1 is taking control: nothing but their profile choice responds then)
+	if ( !ges_ss_hide_intro.GetBool() && !GESplitScreenClient()->IsMenuInputLocked() && !g_bGESSAutoOpen )
 		m_pIntro->Open();
 	else if ( m_pIntro->IsOpen() )
 		m_pIntro->SetVisible( false );
@@ -2307,26 +2720,11 @@ void CGESplitScreenMenu::Activate()
 	m_bLoading = true;
 
 	// Characters: random first, then everyone
-	GECharacters_EnsureParsed();
-	m_pCharacter->RemoveAll();
-	m_pCharacter->AddItem( "Random", new KeyValues( "char", "ident", CHAR_RANDOM_IDENT ) );
-	for ( int i = 0; i < GECharacters()->Count(); i++ )
-	{
-		const CGECharData *pChar = GECharacters()->Get( i );
-		if ( !pChar || !Q_stricmp( pChar->szIdentifier, CHAR_RANDOM_IDENT ) )
-			continue;
-		m_pCharacter->AddItem( pChar->szPrintName[0] ? pChar->szPrintName : pChar->szIdentifier, new KeyValues( "char", "ident", pChar->szIdentifier ) );
-	}
-	// Custom: its "ident" holds the whole spec (body, head) of the profile being edited
-	m_pCharacter->AddItem( "Custom", new KeyValues( "char", "ident", CHAR_CUSTOM_IDENT ) );
+	FillCharacterList();
 
 	// Maps and game modes
 	GESSMatch()->Load();
-	m_pMap->RemoveAll();
-	CUtlVector<CUtlString> maps;
-	GESSMatch()->RefreshMaps( maps );
-	for ( int i = 0; i < maps.Count(); i++ )
-		m_pMap->AddItem( maps[i].Get(), new KeyValues( "map", "name", maps[i].Get() ) );
+	FillMapList();
 
 	m_pMode->RemoveAll();
 	for ( int i = 0; i < GESSMatch()->GetModeCount(); i++ )
@@ -2335,26 +2733,45 @@ void CGESplitScreenMenu::Activate()
 		m_pMode->AddItem( mode.name, new KeyValues( "mode", "ident", mode.ident ) );
 	}
 
-	// Weapon sets, like the N64's weapon options (Power Weapons, Proximity Mines...)
-	m_pWeapons->RemoveAll();
-	for ( int i = 0; i < GESSMatch()->GetWeaponSetCount(); i++ )
-	{
-		const GESSWeaponSet_t &set = GESSMatch()->GetWeaponSet( i );
-		m_pWeapons->AddItem( set.name, new KeyValues( "weapons", "ident", set.ident ) );
-	}
+	m_bPadOnImport = false;
+	m_szWeaponsStatus[0] = '\0';
+	FillWeaponList();
 
 	m_bLoading = false;
+	m_bPadOnImport = false;
+	m_szWeaponsStatus[0] = '\0';
 
 	GESSProfiles()->Load();
 	if ( GESSProfiles()->Count() == 0 )
 		GESSProfiles()->Add();
 
-	RefreshProfileList( 0 );
+	// Joining the lobby again: player 1 can change their profile until they move on
+	// from the Profiles page
+	GESplitScreenClient()->UnlockHostLobbyProfile();
+
+	// The Profiles page starts on player 1's own profile (the player driving the menus)
+	const int hostProfile = GESplitScreenClient()->GetSlotProfile( 0 );
+	RefreshProfileList( hostProfile >= 0 ? hostProfile : 0 );
 	LoadMatchIntoControls();
+	m_iShownHostProfile = hostProfile;
+	m_bShownHostLocked = false;
+	m_flAcceptFlashUntil = 0;
+	m_szStartText[0] = '\0';
+	// Player 1 (on a controller) accepts their profile first: always the Profiles page then
+	if ( HostMustAccept() )
+		m_iPage = GESS_PAGE_PROFILES;
+	// Player 1 has already accepted (A in the lobby, or set by Pad Hub): their profile
+	// stays locked in on every page but Profiles, where D-pad L / R can still change it
+	else if ( m_iPage != GESS_PAGE_PROFILES )
+		GESplitScreenClient()->LockHostLobbyProfile();
 	SetPage( m_iPage );
 
 	m_Pads.Reset();
 	m_bPadFocusShown = GESSGamepads()->GetConnectedCount() > 0;
+	// Player 1 on a controller: it drives the menu (the gold box) and the mouse pointer
+	// stays hidden until the mouse moves
+	const int hostPad = GESplitScreenClient()->GetSlotPad( 0 );
+	GESplitScreenClient()->SetMenuPadMode( hostPad >= 0 && GESSGamepads()->GetPad( hostPad ).connected );
 	SetSize( GESS_PX( 600 ), GESS_PX( 540 ) );	// for the current resolution
 	MoveToCenterOfScreen();
 }
@@ -2375,12 +2792,38 @@ void CGESplitScreenMenu::OnClose()
 	StoreControlsIntoMatch();
 	GESSMatch()->Save();
 
+	// Leaving the lobby: player 1's profile is no longer locked in
+	GESplitScreenClient()->UnlockHostLobbyProfile();
+
 	BaseClass::OnClose();
 }
 
 void CGESplitScreenMenu::SetPage( int page )
 {
-	m_iPage = clamp( page, 0, GESS_PAGE_COUNT - 1 );
+	page = clamp( page, 0, GESS_PAGE_COUNT - 1 );
+
+	// Player 1 is still taking control (accepting their profile): the Profiles page only
+	if ( page != GESS_PAGE_PROFILES && m_iPage == GESS_PAGE_PROFILES && GESplitScreenClient()->IsMenuInputLocked() )
+		return;
+
+	// Player 1 has picked their profile and moves on to run the menus: it stays
+	// theirs until they leave this menu and open it again
+	if ( m_iPage == GESS_PAGE_PROFILES && page != GESS_PAGE_PROFILES && IsVisible() && !GESplitScreenClient()->IsHostLobbyProfileLocked() )
+	{
+		StoreControlsIntoProfile();
+		GESplitScreenClient()->LockHostLobbyProfile();
+		m_pDeleteButton->SetEnabled( GESS_CanDeleteProfile( m_iEditing ) );
+	}
+	// Back on the Profiles page: player 1 may change their profile again (D-pad L / R),
+	// and it locks in again when they move on
+	else if ( page == GESS_PAGE_PROFILES && m_iPage != GESS_PAGE_PROFILES && IsVisible() && GESplitScreenClient()->IsHostLobbyProfileLocked() )
+	{
+		StoreControlsIntoProfile();
+		GESplitScreenClient()->UnlockHostLobbyProfile();
+		m_pDeleteButton->SetEnabled( GESS_CanDeleteProfile( m_iEditing ) );
+	}
+
+	m_iPage = page;
 
 	for ( int p = 0; p < GESS_PAGE_COUNT; p++ )
 	{
@@ -2485,26 +2928,28 @@ void CGESplitScreenMenu::PerformLayout()
 	m_pCheatsButton->SetBounds( P( 20 ), buttonY, P( 100 ), buttonH );
 
 	// ---- Cheats ----
+	// (Spacing kept tight enough for every cheat, No Radar, Jumping and Turbo to fit above the buttons)
+	const int cheatRowH = P( 42 );
 	y = P( 76 );
 	m_pCheatsTitle->SetBounds( x, y, W - P( 40 ), rowH );
-	y += P( 28 );
+	y += P( 24 );
 	m_pCheatsIntro->SetBounds( x, y, W - P( 40 ), rowH );
-	y += P( 36 );
+	y += P( 32 );
 	for ( int i = 0; i < GESS_NUM_CHEATS; i++ )
 	{
 		m_pCheat[i]->SetBounds( x, y, W - P( 40 ), rowH );
 		m_pCheatHelp[i]->SetBounds( x + P( 26 ), y + rowH, W - P( 66 ), P( 20 ) );
-		y += P( 52 );
+		y += cheatRowH;
 	}
 	m_pRadar->SetBounds( x, y, W - P( 40 ), rowH );
 	m_pRadarHelp->SetBounds( x + P( 26 ), y + rowH, W - P( 66 ), P( 20 ) );
-	y += P( 52 );
+	y += cheatRowH;
 	m_pJump->SetBounds( x, y, W - P( 40 ), rowH );
 	m_pJumpHelp->SetBounds( x + P( 26 ), y + rowH, W - P( 66 ), P( 20 ) );
-	y += P( 52 );
+	y += cheatRowH;
 	m_pJumpHeightLabel->SetBounds( x + P( 26 ), y, labelW - P( 26 ), rowH );
 	m_pJumpHeight->SetBounds( fieldX, y, fieldW, rowH );
-	y += P( 40 );
+	y += P( 36 );
 	m_pTurboLabel->SetBounds( x, y, labelW, rowH );
 	m_pTurbo->SetBounds( fieldX, y, fieldW, rowH );
 	m_pTurboHelp->SetBounds( x + P( 26 ), y + rowH + P( 4 ), W - P( 66 ), P( 20 ) );
@@ -2558,6 +3003,13 @@ void CGESplitScreenMenu::MoveFocus( int dir )
 	Repaint();
 }
 
+// A category title in a list (the Weapons list's "GoldenEye 007"), not a choice
+static bool GESS_ComboRowIsHeader( ComboBox *pCombo, int row )
+{
+	KeyValues *pData = pCombo->GetItemUserData( pCombo->GetItemIDFromRow( row ) );
+	return pData && pData->GetInt( "header", 0 ) != 0;
+}
+
 static int GESS_ComboRow( ComboBox *pCombo )
 {
 	const int active = pCombo->GetActiveItem();
@@ -2582,7 +3034,23 @@ void CGESplitScreenMenu::ChangeFocused( int delta )
 			ComboBox *pCombo = static_cast<ComboBox*>( item.panel );
 			const int count = pCombo->GetItemCount();
 			if ( count > 0 )
-				pCombo->ActivateItemByRow( ( GESS_ComboRow( pCombo ) + delta + count ) % count );
+			{
+				// Category headers (the Weapons list's) are stepped over
+				int row = GESS_ComboRow( pCombo );
+				for ( int tries = 0; tries < count; tries++ )
+				{
+					row = ( row + delta + count ) % count;
+					if ( !GESS_ComboRowIsHeader( pCombo, row ) )
+						break;
+				}
+				// Passing over the weapons import doesn't run it: A does
+				if ( pCombo == m_pWeapons )
+				{
+					KeyValues *pData = pCombo->GetItemUserData( pCombo->GetItemIDFromRow( row ) );
+					m_bPadOnImport = pData && !Q_stricmp( pData->GetString( "ident" ), GESS_WEAPONSET_IMPORT );
+				}
+				pCombo->ActivateItemByRow( row );
+			}
 		}
 		break;
 
@@ -2638,7 +3106,9 @@ void CGESplitScreenMenu::ActivateFocused()
 		}
 		break;
 	case GESS_NAV_COMBO:
-		ChangeFocused( 1 );
+		// Its list opens: the stick / d-pad moves through it and A / RT chooses (the
+		// stick never changes a drop-down's choice by itself)
+		OpenDropdown( static_cast<ComboBox*>( item.panel ) );
 		break;
 	case GESS_NAV_TEXT:
 		OpenKeyboard( static_cast<TextEntry*>( item.panel ), "Profile name", GES_SS_PROFILE_NAME_LEN - 1 );
@@ -2651,13 +3121,214 @@ void CGESplitScreenMenu::ActivateFocused()
 	}
 }
 
+ComboBox *CGESplitScreenMenu::GetOpenDropdown()
+{
+	if ( !IsVisible() )
+		return NULL;
+	for ( int i = 0; i < m_Nav.Count(); i++ )
+	{
+		if ( m_Nav[i].type == GESS_NAV_COMBO && static_cast<ComboBox*>( m_Nav[i].panel )->IsDropdownVisible() )
+			return static_cast<ComboBox*>( m_Nav[i].panel );
+	}
+	return NULL;
+}
+
+void CGESplitScreenMenu::OpenDropdown( ComboBox *pCombo )
+{
+	if ( !pCombo || !pCombo->IsEnabled() || pCombo->IsDropdownVisible() )
+		return;
+	pCombo->ShowMenu();
+
+	// The press that opened it doesn't also choose from it (UpdatePadMouse)
+	const int hostPad = GESplitScreenClient()->GetSlotPad( 0 );
+	if ( hostPad >= 0 )
+		GESSGamepads()->ConsumeEdges( hostPad );
+
+	// The highlight starts on the current choice
+	Menu *pMenu = pCombo->GetMenu();
+	if ( !pMenu )
+		return;
+	pMenu->PerformLayout();
+	const int active = pCombo->GetActiveItem();
+	if ( pMenu->IsValidMenuID( active ) )
+		pMenu->SetCurrentlyHighlightedItem( active );
+}
+
+// Up / down through an open list (dir -1 / 1), over the Weapons list's category titles.
+// Only the highlight moves: the choice changes when A / RT picks it.
+void CGESplitScreenMenu::StepDropdown( ComboBox *pCombo, int dir )
+{
+	Menu *pMenu = pCombo->GetMenu();
+	if ( !pMenu )
+		return;
+	const int count = pMenu->GetItemCount();
+	for ( int tries = 0; tries < count; tries++ )
+	{
+		const int before = pMenu->GetCurrentlyHighlightedItem();
+		pMenu->OnKeyCodeTyped( dir < 0 ? KEY_UP : KEY_DOWN );
+		const int id = pMenu->GetCurrentlyHighlightedItem();
+		KeyValues *pData = pMenu->IsValidMenuID( id ) ? pMenu->GetItemUserData( id ) : NULL;
+		if ( !pData || !pData->GetInt( "header", 0 ) || id == before )
+			break;
+	}
+}
+
+bool CGESplitScreenMenu::GetFocusPoint( int &x, int &y )
+{
+	if ( ComboBox *pOpen = GetOpenDropdown() )
+	{
+		Menu *pMenu = pOpen->GetMenu();
+		const int id = pMenu ? pMenu->GetCurrentlyHighlightedItem() : -1;
+		MenuItem *pItem = pMenu && pMenu->IsValidMenuID( id ) ? pMenu->GetMenuItem( id ) : NULL;
+		if ( pItem && pItem->IsVisible() )
+		{
+			x = y = 0;
+			pItem->LocalToScreen( x, y );
+			x += pItem->GetWide() / 2;
+			y += pItem->GetTall() / 2;
+			return true;
+		}
+	}
+	// (a window over the menu: nothing of the menu's to point at)
+	if ( m_pIntro->IsOpen() || m_pKeyboard->IsOpen() || m_pCharPicker->IsOpen() || m_pMapPicker->IsOpen() || m_pCustomPicker->IsOpen() )
+		return false;
+	if ( !m_Nav.IsValidIndex( m_iFocus ) || !IsNavUsable( m_iFocus ) )
+		return false;
+	Panel *pPanel = m_Nav[m_iFocus].panel;
+	x = y = 0;
+	pPanel->LocalToScreen( x, y );
+	x += pPanel->GetWide() / 2;
+	y += pPanel->GetTall() / 2;
+	return true;
+}
+
+// The mouse moved: the gold box goes to the setting under it, so the two never
+// disagree and the controller carries on from there
+void CGESplitScreenMenu::FollowMouse()
+{
+	int mx, my;
+	input()->GetCursorPos( mx, my );
+	const bool bMoved = mx != m_iLastMouseX || my != m_iLastMouseY;
+	m_iLastMouseX = mx;
+	m_iLastMouseY = my;
+	if ( !bMoved || GESplitScreenClient()->IsMenuPadMode() || !surface()->IsCursorVisible() )
+		return;
+	if ( GetOpenDropdown() || m_pIntro->IsOpen() || m_pKeyboard->IsOpen() || m_pCharPicker->IsOpen() || m_pMapPicker->IsOpen() || m_pCustomPicker->IsOpen() )
+		return;
+	for ( int i = 0; i < m_Nav.Count(); i++ )
+	{
+		if ( IsNavUsable( i ) && m_Nav[i].panel->IsCursorOver() )
+		{
+			if ( i != m_iFocus )
+			{
+				m_iFocus = i;
+				Repaint();
+			}
+			return;
+		}
+	}
+}
+
+// Player 1 is on a controller in the menus and hasn't accepted their profile (A) yet
+bool CGESplitScreenMenu::HostMustAccept() const
+{
+	return !GESplitScreenClient()->IsSlotProfileAccepted( 0 );
+}
+
+// "Start match" says who still has to accept their profile
+void CGESplitScreenMenu::UpdateStartButton()
+{
+	int slots[GES_SS_MAX_PLAYERS];
+	const int n = GESplitScreenClient()->GetUnacceptedSlots( slots, GES_SS_MAX_PLAYERS );
+	char text[96], buf[96];
+	if ( n == 0 )
+		Q_strncpy( text, "Start match", sizeof( text ) );
+	else if ( n == 1 )
+		Q_strncpy( text, GESS_SlotPadPrompt( VarArgs( "P%d: press A", slots[0] + 1 ), slots[0], buf, sizeof( buf ) ), sizeof( text ) );
+	else
+		Q_strncpy( text, GESS_AnyPadPrompt( VarArgs( "%d: press A", n ), buf, sizeof( buf ) ), sizeof( text ) );
+	if ( Q_strcmp( text, m_szStartText ) )
+	{
+		Q_strncpy( m_szStartText, text, sizeof( m_szStartText ) );
+		m_pStartButton->SetText( text );
+	}
+}
+
+// On the Profiles page: "choose with left / right, then press A to accept" for player 1
+// (red for a moment when they tried to move on first), "accepted" once they have
+void CGESplitScreenMenu::PaintAcceptBanner()
+{
+	if ( m_iPage != GESS_PAGE_PROFILES || m_pIntro->IsOpen() || m_pKeyboard->IsOpen() || m_pCharPicker->IsOpen() || m_pMapPicker->IsOpen() || m_pCustomPicker->IsOpen() )
+		return;
+	const int pad = GESplitScreenClient()->GetSlotPad( 0 );
+	if ( pad < 0 || !GESSGamepads()->GetPad( pad ).connected )
+		return;
+
+	IScheme *pScheme = scheme()->GetIScheme( GetScheme() );
+	if ( !pScheme )
+		return;
+	HFont bigFont = pScheme->GetFont( "DefaultLarge", IsProportional() );
+	HFont smallFont = pScheme->GetFont( "Default", IsProportional() );
+	if ( bigFont == INVALID_FONT )
+		bigFont = smallFont;
+	if ( bigFont == INVALID_FONT || smallFont == INVALID_FONT )
+		return;
+
+	const bool bMust = HostMustAccept();
+	const bool bFlash = bMust && gpGlobals->realtime < m_flAcceptFlashUntil;
+	char line1[128], line2[128];
+	if ( bMust )
+	{
+		Q_strncpy( line1, "Player 1: choose your profile", sizeof( line1 ) );
+		GESS_SlotPadPrompt( bFlash ? "Press A to accept your profile first" : "D-pad left / right: change    A: accept", 0, line2, sizeof( line2 ) );
+	}
+	else
+	{
+		Q_strncpy( line1, "Player 1: profile accepted", sizeof( line1 ) );
+		Q_strncpy( line2, "The Match tab is at the top", sizeof( line2 ) );
+	}
+
+	const int x0 = GESS_PX( 20 ), x1 = GetWide() - GESS_PX( 20 );
+	const int y0 = GESS_PX( 336 ), y1 = y0 + GESS_PX( 60 );
+	surface()->DrawSetColor( bFlash ? Color( 110, 25, 25, 230 ) : ( bMust ? Color( 60, 50, 15, 230 ) : Color( 20, 60, 25, 230 ) ) );
+	surface()->DrawFilledRect( x0, y0, x1, y1 );
+	const int pulse = bMust ? 170 + (int)( 85.0f * sinf( (float) Plat_FloatTime() * 4.0f ) ) : 255;
+	surface()->DrawSetColor( bFlash ? Color( 255, 90, 90, 255 ) : ( bMust ? Color( 230, 200, 80, pulse ) : Color( 110, 220, 120, 255 ) ) );
+	surface()->DrawOutlinedRect( x0, y0, x1, y1 );
+	surface()->DrawOutlinedRect( x0 + 1, y0 + 1, x1 - 1, y1 - 1 );
+
+	const int bigTall = surface()->GetFontTall( bigFont ), smallTall = surface()->GetFontTall( smallFont );
+	int y = ( y0 + y1 - bigTall - smallTall - GESS_PX( 4 ) ) / 2;
+	const char *lines[2] = { line1, line2 };
+	HFont fonts[2] = { bigFont, smallFont };
+	for ( int i = 0; i < 2; i++ )
+	{
+		wchar_t wtext[128];
+		g_pVGuiLocalize->ConvertANSIToUnicode( lines[i], wtext, sizeof( wtext ) );
+		int tw, th;
+		surface()->GetTextSize( fonts[i], wtext, tw, th );
+		surface()->DrawSetTextFont( fonts[i] );
+		surface()->DrawSetTextColor( i == 0 ? ( bMust ? Color( 255, 235, 150, 255 ) : Color( 200, 255, 200, 255 ) ) : Color( 230, 230, 230, 255 ) );
+		surface()->DrawSetTextPos( ( x0 + x1 - tw ) / 2, y );
+		surface()->DrawPrintText( wtext, wcslen( wtext ) );
+		y += th + GESS_PX( 4 );
+	}
+}
+
 void CGESplitScreenMenu::HandlePads()
 {
 	m_Pads.Update();
+	// Player 1 is taking control: only their d-pad left / right and A (their profile,
+	// ge_splitscreen_client.cpp) do anything until they've accepted it
+	if ( GESplitScreenClient()->IsMenuInputLocked() )
+		return;
 	if ( !m_Pads.Any() )
 		return;
 
+	// The controller is in use: one gold box, and the mouse pointer hides until the
+	// mouse moves (ge_splitscreen_client.cpp)
 	m_bPadFocusShown = true;
+	GESplitScreenClient()->SetMenuPadMode( true );
 
 	if ( m_pIntro->IsOpen() )
 	{
@@ -2687,16 +3358,71 @@ void CGESplitScreenMenu::HandlePads()
 		return;
 	}
 
+	// A drop-down list is open: the stick / d-pad moves the highlight through it, A / RT
+	// chooses, B closes it and keeps the old choice
+	if ( ComboBox *pOpen = GetOpenDropdown() )
+	{
+		Menu *pMenu = pOpen->GetMenu();
+		if ( m_Pads.Pressed( GESS_PAD_B ) )
+			pOpen->HideMenu();
+		else if ( pMenu && ( m_Pads.Pressed( GESS_PAD_A ) || m_Pads.PressedFaceA() ) )
+		{
+			if ( pMenu->IsValidMenuID( pMenu->GetCurrentlyHighlightedItem() ) )
+				pMenu->OnKeyCodeTyped( KEY_ENTER );
+			else
+				pOpen->HideMenu();
+		}
+		else if ( m_Pads.Dir( GESS_DIR_UP ) )
+			StepDropdown( pOpen, -1 );
+		else if ( m_Pads.Dir( GESS_DIR_DOWN ) )
+			StepDropdown( pOpen, 1 );
+		return;
+	}
+
+	// LB / RB: the Profiles and Match tabs
+	if ( m_Pads.Pressed( GESS_PAD_LB ) || m_Pads.Pressed( GESS_PAD_RB ) )
+	{
+		const int page = m_Pads.Pressed( GESS_PAD_LB ) ? GESS_PAGE_PROFILES : GESS_PAGE_MATCH;
+		if ( page == GESS_PAGE_MATCH && m_iPage == GESS_PAGE_PROFILES && HostMustAccept() )
+		{
+			// (player 1 accepts their profile with A first)
+			m_flAcceptFlashUntil = gpGlobals->realtime + 1.5f;
+			surface()->PlaySound( "player/suit_denydevice.wav" );
+		}
+		else if ( page != m_iPage )
+		{
+			SetPage( page );
+		}
+		return;
+	}
+
+	const bool bOnCombo = m_Nav.IsValidIndex( m_iFocus ) && m_Nav[m_iFocus].type == GESS_NAV_COMBO;
 	if ( m_Pads.Dir( GESS_DIR_UP ) )		MoveFocus( -1 );
 	if ( m_Pads.Dir( GESS_DIR_DOWN ) )		MoveFocus( 1 );
-	if ( m_Pads.Dir( GESS_DIR_LEFT ) )		ChangeFocused( -1 );
-	if ( m_Pads.Dir( GESS_DIR_RIGHT ) )		ChangeFocused( 1 );
+	// (left / right never change a drop-down's choice: A opens its list)
+	if ( m_Pads.Dir( GESS_DIR_LEFT ) && !bOnCombo )		ChangeFocused( -1 );
+	if ( m_Pads.Dir( GESS_DIR_RIGHT ) && !bOnCombo )	ChangeFocused( 1 );
 
-	// LB / RB choose each player's profile in the lobby (ge_splitscreen_client.cpp),
-	// so Y switches pages
-	if ( m_Pads.Pressed( GESS_PAD_Y ) )		SetPage( m_iPage == GESS_PAGE_PROFILES ? GESS_PAGE_MATCH : GESS_PAGE_PROFILES );
+	// The real A / Cross opens a drop-down's list (unless that press just accepted player
+	// 1's profile)
+	if ( m_Pads.PressedFaceA() && bOnCombo && IsNavUsable( m_iFocus ) && !HostMustAccept() &&
+		gpGlobals->framecount - GESplitScreenClient()->GetHostAcceptFrame() > 2 )
+	{
+		OpenDropdown( static_cast<ComboBox*>( m_Nav[m_iFocus].panel ) );
+		return;
+	}
 
-	if ( m_Pads.Pressed( GESS_PAD_A ) )
+	// Pages are changed with the tabs at the top (right stick up to them, right trigger)
+
+	// Player 1 can't move on from the Profiles page (the Match tab) until they've
+	// accepted their profile with A (the bottom face button)
+	if ( m_Pads.Pressed( GESS_PAD_A ) && HostMustAccept() && m_Nav.IsValidIndex( m_iFocus ) &&
+		( m_Nav[m_iFocus].panel == m_pTabs[GESS_PAGE_MATCH] || m_Nav[m_iFocus].panel == m_pTabs[GESS_PAGE_CHEATS] ) )
+	{
+		m_flAcceptFlashUntil = gpGlobals->realtime + 1.5f;
+		surface()->PlaySound( "player/suit_denydevice.wav" );
+	}
+	else if ( m_Pads.Pressed( GESS_PAD_A ) )
 		ActivateFocused();
 	else if ( m_Pads.Pressed( GESS_PAD_B ) )
 	{
@@ -2711,6 +3437,8 @@ void CGESplitScreenMenu::HandlePads()
 void CGESplitScreenMenu::PostChildPaint()
 {
 	BaseClass::PostChildPaint();
+
+	PaintAcceptBanner();
 
 	if ( !m_bPadFocusShown || m_pIntro->IsOpen() || m_pKeyboard->IsOpen() || m_pCharPicker->IsOpen() || m_pMapPicker->IsOpen() || m_pCustomPicker->IsOpen() || !m_Nav.IsValidIndex( m_iFocus ) || !IsNavUsable( m_iFocus ) )
 		return;
@@ -2740,6 +3468,151 @@ void CGESplitScreenMenu::OnKeyboardDone( int accepted )
 	StoreControlsIntoProfile();
 	if ( accepted )
 		RefreshProfileList( m_iEditing );
+}
+
+// The (hidden) character list: random first, then everyone, then Custom
+void CGESplitScreenMenu::FillCharacterList()
+{
+	GECharacters_EnsureParsed();
+	m_pCharacter->RemoveAll();
+	m_pCharacter->AddItem( "Random", new KeyValues( "char", "ident", CHAR_RANDOM_IDENT ) );
+	for ( int i = 0; i < GECharacters()->Count(); i++ )
+	{
+		const CGECharData *pChar = GECharacters()->Get( i );
+		if ( !pChar || !Q_stricmp( pChar->szIdentifier, CHAR_RANDOM_IDENT ) )
+			continue;
+		m_pCharacter->AddItem( pChar->szPrintName[0] ? pChar->szPrintName : pChar->szIdentifier, new KeyValues( "char", "ident", pChar->szIdentifier ) );
+	}
+	// Custom: its "ident" holds the whole spec (body, head) of the profile being edited
+	m_pCharacter->AddItem( "Custom", new KeyValues( "char", "ident", CHAR_CUSTOM_IDENT ) );
+}
+
+// The (hidden) map list: every map the Match page can start
+void CGESplitScreenMenu::FillMapList()
+{
+	m_pMap->RemoveAll();
+	CUtlVector<CUtlString> maps;
+	GESSMatch()->RefreshMaps( maps );
+	for ( int i = 0; i < maps.Count(); i++ )
+		m_pMap->AddItem( maps[i].Get(), new KeyValues( "map", "name", maps[i].Get() ) );
+}
+
+// Weapon sets: the N64's weapon options (Power Weapons, Proximity Mines...) under a
+// "GoldenEye 007" header, then Half-Life 2's under theirs (or their import). Headers
+// can't be chosen (greyed out, skipped by the pad).
+void CGESplitScreenMenu::FillWeaponList()
+{
+	m_pWeapons->RemoveAll();
+	for ( int i = 0; i < GESSMatch()->GetWeaponSetCount(); i++ )
+	{
+		const GESSWeaponSet_t &set = GESSMatch()->GetWeaponSet( i );
+		KeyValues *pData = new KeyValues( "weapons", "ident", set.ident );
+		if ( set.header )
+			pData->SetInt( "header", 1 );
+		const int id = m_pWeapons->AddItem( set.name, pData );
+		if ( set.header )
+			m_pWeapons->SetItemEnabled( id, false );
+	}
+}
+
+static bool GESS_ComboOnImport( ComboBox *pCombo )
+{
+	KeyValues *pData = pCombo->GetActiveItemUserData();
+	return pData && !Q_stricmp( pData->GetString( "ident" ), GESS_WEAPONSET_IMPORT );
+}
+
+void CGESplitScreenMenu::SelectWeaponSet( const char *ident )
+{
+	for ( int i = 0; i < m_pWeapons->GetItemCount(); i++ )
+	{
+		KeyValues *pData = m_pWeapons->GetItemUserData( m_pWeapons->GetItemIDFromRow( i ) );
+		if ( pData && !pData->GetInt( "header", 0 ) && !Q_stricmp( pData->GetString( "ident" ), ident ) )
+		{
+			m_pWeapons->ActivateItemByRow( i );
+			return;
+		}
+	}
+	m_pWeapons->ActivateItemByRow( 0 );
+}
+
+// The Weapons list's "Import Half-Life 2 weapons..."
+void CGESplitScreenMenu::ImportHL2Weapons()
+{
+	m_bPadOnImport = false;
+	const bool bOK = GEHL2DM_ImportWeapons( m_szWeaponsStatus, sizeof( m_szWeaponsStatus ) );
+
+	const bool bWasLoading = m_bLoading;
+	m_bLoading = true;
+	if ( bOK )
+	{
+		// Their sets take its place in the list: start on the first one
+		GESSMatch()->RefreshWeaponSets();
+		FillWeaponList();
+		SelectWeaponSet( GEHL2DM_WEAPONSET_PREFIX "mixed" );
+	}
+	else
+	{
+		// Back to the set it was on
+		SelectWeaponSet( GESSMatch()->Settings().weaponset );
+	}
+	m_bLoading = bWasLoading;
+
+	StoreControlsIntoMatch();
+	UpdateMatchControls();
+}
+
+// HL2DM characters or maps were imported from a picker: add them to the lists
+void CGESplitScreenMenu::OnHL2DMImported( KeyValues *data )
+{
+	const bool bWasLoading = m_bLoading;
+	m_bLoading = true;	// Refilling the lists isn't a change to save
+
+	if ( !Q_stricmp( data->GetString( "what" ), "characters" ) )
+	{
+		// Keep the profile's choice (a custom spec too)
+		char current[GE_CUSTOMCHAR_SPEC_LEN];
+		Q_strncpy( current, GetSelectedCharacter(), sizeof( current ) );
+		FillCharacterList();
+		for ( int i = 0; i < m_pCharacter->GetItemCount(); i++ )
+		{
+			KeyValues *pData = m_pCharacter->GetItemUserData( m_pCharacter->GetItemIDFromRow( i ) );
+			if ( !pData )
+				continue;
+			const char *ident = pData->GetString( "ident" );
+			if ( GECustomChar_IsCustom( current ) && GECustomChar_IsCustom( ident ) )
+				pData->SetString( "ident", current );
+			if ( !Q_stricmp( pData->GetString( "ident" ), current ) )
+				m_pCharacter->ActivateItemByRow( i );
+		}
+		UpdateCharacterButton();
+	}
+	else
+	{
+		const char *selected = GESSMatch()->Settings().map;
+		FillMapList();
+		for ( int i = 0; i < m_pMap->GetItemCount(); i++ )
+		{
+			KeyValues *pData = m_pMap->GetItemUserData( m_pMap->GetItemIDFromRow( i ) );
+			if ( pData && !Q_stricmp( pData->GetString( "name" ), selected ) )
+				m_pMap->ActivateItemByRow( i );
+		}
+		UpdateMapButton();
+
+		// The picker shows the new maps (still on the one it had selected)
+		if ( m_pMapPicker->IsOpen() )
+		{
+			CUtlVector<CUtlString> maps;
+			for ( int i = 0; i < m_pMap->GetItemCount(); i++ )
+			{
+				KeyValues *pData = m_pMap->GetItemUserData( m_pMap->GetItemIDFromRow( i ) );
+				if ( pData )
+					maps.AddToTail( pData->GetString( "name" ) );
+			}
+			m_pMapPicker->Open( maps, data->GetString( "current", selected ) );
+		}
+	}
+
+	m_bLoading = bWasLoading;
 }
 
 // The character ident the (hidden) character list has selected
@@ -2881,7 +3754,9 @@ void CGESplitScreenMenu::UpdateCharacterButton()
 	m_pCharButton->SetText( VarArgs( "%s  (choose...)", name ) );
 
 	char image[128];
-	Q_snprintf( image, sizeof( image ), "charselect/%s_portrait_N", pChar ? pChar->szIdentifier : CHAR_RANDOM_IDENT );
+	Q_snprintf( image, sizeof( image ), "charselect/%s_portrait_N", ( pChar && !pChar->bHL2DM ) ? pChar->szIdentifier : CHAR_RANDOM_IDENT );
+	if ( pChar && pChar->bHL2DM )
+		GEHL2DM_GetPortrait( pChar, image, sizeof( image ) );
 	m_pCharPortrait->SetImage( image );
 }
 
@@ -2890,6 +3765,54 @@ void CGESplitScreenMenu::OnThink()
 	BaseClass::OnThink();
 
 	HandlePads();
+	FollowMouse();
+
+	// D-pad left / right change player 1's profile (ge_splitscreen_client.cpp): the
+	// Profiles page shows the one they're on
+	{
+		const int hostProfile = GESplitScreenClient()->GetSlotProfile( 0 );
+		if ( hostProfile != m_iShownHostProfile )
+		{
+			m_iShownHostProfile = hostProfile;
+			if ( hostProfile >= 0 && hostProfile < GESSProfiles()->Count() && hostProfile != m_iEditing &&
+				!m_pKeyboard->IsOpen() && !m_pCharPicker->IsOpen() && !m_pCustomPicker->IsOpen() )
+			{
+				StoreControlsIntoProfile();
+				RefreshProfileList( hostProfile );
+			}
+		}
+		const bool bLocked = GESplitScreenClient()->IsHostLobbyProfileLocked();
+		if ( bLocked != m_bShownHostLocked )
+		{
+			m_bShownHostLocked = bLocked;
+			if ( bLocked )
+				StoreControlsIntoProfile();
+			m_pDeleteButton->SetEnabled( GESS_CanDeleteProfile( m_iEditing ) );
+		}
+		UpdateStartButton();
+	}
+
+	// Button names in the hints as the connected controllers are marked
+	{
+		static char s_szPadHint[192], s_szHelp[192];
+		char szHint[192];
+		GESS_AnyPadPrompt( m_iPage == GESS_PAGE_PROFILES ?
+			"Right stick / D-pad up / down: move   A: select   B: close   RB: Match   D-pad L / R: profile" :
+			m_iPage == GESS_PAGE_CHEATS ?
+			"Right stick / D-pad up / down: move   A: select / open list   B: back   LB / RB: Profiles / Match" :
+			"Right stick / D-pad up / down: move   A: select / open list   B: close   LB / RB: Profiles / Match", szHint, sizeof( szHint ) );
+		if ( Q_strcmp( szHint, s_szPadHint ) )
+		{
+			Q_strncpy( s_szPadHint, szHint, sizeof( s_szPadHint ) );
+			m_pPadHint->SetText( szHint );
+		}
+		GESS_AnyPadPrompt( "Players press START on their controller to get ready (they appear in the top right), or to join during a game. Left / right on the d-pad change each player's profile, then A accepts it.", szHint, sizeof( szHint ) );
+		if ( Q_strcmp( szHint, s_szHelp ) )
+		{
+			Q_strncpy( s_szHelp, szHint, sizeof( s_szHelp ) );
+			m_pHelp->SetText( szHint );
+		}
+	}
 
 	// A player joined or left: players per display follows
 	if ( GESS_PerDisplayLimit() != m_iPerDisplayLimit || ( m_pPadCount && GESS_MenuPadCount() != m_iShownPadCount ) )
@@ -2919,7 +3842,7 @@ void CGESplitScreenMenu::RefreshProfileList( int select )
 		m_pProfileList->ActivateItemByRow( m_iEditing );
 
 	m_pNewButton->SetEnabled( GESSProfiles()->Count() < GES_SS_MAX_PROFILES );
-	m_pDeleteButton->SetEnabled( GESSProfiles()->Count() > 0 );
+	m_pDeleteButton->SetEnabled( GESS_CanDeleteProfile( m_iEditing ) );
 
 	m_bLoading = false;
 	LoadProfileIntoControls();
@@ -3093,7 +4016,7 @@ void CGESplitScreenMenu::StoreControlsIntoMatch()
 		Q_strncpy( set.mode, pData->GetString( "ident" ), sizeof( set.mode ) );
 
 	pData = m_pWeapons->GetActiveItemUserData();
-	if ( pData )
+	if ( pData && !pData->GetInt( "header", 0 ) && Q_stricmp( pData->GetString( "ident" ), GESS_WEAPONSET_IMPORT ) )
 		Q_strncpy( set.weaponset, pData->GetString( "ident" ), sizeof( set.weaponset ) );
 
 	pData = m_pWin->GetActiveItemUserData();
@@ -3154,7 +4077,7 @@ void CGESplitScreenMenu::UpdateMatchControls()
 	const bool bTeams = m_pTeams->IsSelected();
 	const int time = GetEntryInt( m_pTime, set.timelimit );
 	const int kills = GetEntryInt( m_pKills, set.killlimit );
-	char summary[512];
+	char summary[1024];
 	switch ( set.wincondition )
 	{
 	case 1:
@@ -3176,6 +4099,11 @@ void CGESplitScreenMenu::UpdateMatchControls()
 	}
 	if ( bOwnWeapons )
 		Q_strncat( summary, " This mode chooses its own weapons.", sizeof( summary ), COPY_ALL_CHARACTERS );
+	else if ( GESS_ComboOnImport( m_pWeapons ) )
+	{
+		char szPress[128];
+		Q_strncat( summary, GESS_AnyPadPrompt( " Press RT to import Half-Life 2's weapons from your own Half-Life 2: Deathmatch.", szPress, sizeof( szPress ) ), sizeof( summary ), COPY_ALL_CHARACTERS );
+	}
 	else if ( KeyValues *pWeapons = m_pWeapons->GetActiveItemUserData() )
 	{
 		char text[128];
@@ -3185,6 +4113,8 @@ void CGESplitScreenMenu::UpdateMatchControls()
 		else
 			Q_strncat( summary, " Weapons: a random set each round.", sizeof( summary ), COPY_ALL_CHARACTERS );
 	}
+	if ( m_szWeaponsStatus[0] )
+		Q_strncat( summary, VarArgs( "\n\n%s", m_szWeaponsStatus ), sizeof( summary ), COPY_ALL_CHARACTERS );
 	Q_strncat( summary, "\n\nWhen the map loads, each player takes their screen with the right trigger (and picks a team in team games). The match starts when everyone is in.", sizeof( summary ), COPY_ALL_CHARACTERS );
 	m_pSummary->SetText( summary );
 }
@@ -3206,8 +4136,38 @@ void CGESplitScreenMenu::OnTextChanged( vgui::Panel *panel )
 		{
 			m_iEditing = pData->GetInt( "index", 0 );
 			LoadProfileIntoControls();
+			m_pDeleteButton->SetEnabled( GESS_CanDeleteProfile( m_iEditing ) );
+			// The profile picked here is the one player 1 (who drives the menus) plays as
+			if ( ges_ss_menu_pick_is_host.GetBool() )
+				GESplitScreenClient()->SetHostLobbyProfile( m_iEditing );
 		}
 		return;
+	}
+
+	// A category header can't be chosen (keys can still land on one): the set under it
+	if ( panel == m_pWeapons && !m_bLoading )
+	{
+		const int row = GESS_ComboRow( m_pWeapons );
+		if ( GESS_ComboRowIsHeader( m_pWeapons, row ) && row + 1 < m_pWeapons->GetItemCount() )
+		{
+			m_pWeapons->ActivateItemByRow( row + 1 );
+			return;
+		}
+
+		// Picked from the list with the mouse or keyboard: import right away
+		if ( !GESS_ComboOnImport( m_pWeapons ) )
+		{
+			m_bPadOnImport = false;
+			// (the import's message stays until another set is picked)
+			KeyValues *pData = m_pWeapons->GetActiveItemUserData();
+			if ( pData && Q_stricmp( GESSMatch()->Settings().weaponset, pData->GetString( "ident" ) ) )
+				m_szWeaponsStatus[0] = '\0';
+		}
+		else if ( !m_bPadOnImport )
+		{
+			ImportHL2Weapons();
+			return;
+		}
 	}
 
 	if ( panel == m_pMap || panel == m_pMode || panel == m_pWeapons || panel == m_pAim || panel == m_pWin || panel == m_pTime || panel == m_pKills || panel == m_pPerDisplay
@@ -3282,7 +4242,12 @@ void CGESplitScreenMenu::OnCommand( const char *command )
 		StoreControlsIntoProfile();
 		int idx = GESSProfiles()->Add();
 		if ( idx >= 0 )
+		{
 			RefreshProfileList( idx );
+			// A new profile is player 1's, like one picked from the list
+			if ( ges_ss_menu_pick_is_host.GetBool() )
+				GESplitScreenClient()->SetHostLobbyProfile( idx );
+		}
 	}
 	else if ( !Q_stricmp( command, "pickmap" ) )
 	{
@@ -3303,6 +4268,8 @@ void CGESplitScreenMenu::OnCommand( const char *command )
 	}
 	else if ( !Q_stricmp( command, "delete" ) )
 	{
+		if ( !GESS_CanDeleteProfile( m_iEditing ) )
+			return;
 		GESSProfiles()->Remove( m_iEditing );
 		RefreshProfileList( m_iEditing - 1 );
 	}
@@ -3314,6 +4281,13 @@ void CGESplitScreenMenu::OnCommand( const char *command )
 	}
 	else if ( !Q_stricmp( command, "start" ) )
 	{
+		// Everyone who joined has to accept their profile (A) first
+		if ( GESplitScreenClient()->GetUnacceptedSlots( NULL, 0 ) > 0 )
+		{
+			m_flAcceptFlashUntil = gpGlobals->realtime + 1.5f;
+			surface()->PlaySound( "player/suit_denydevice.wav" );
+			return;
+		}
 		StoreControlsIntoProfile();
 		GESSProfiles()->Save();
 		StoreControlsIntoMatch();
@@ -3338,6 +4312,16 @@ bool GESS_IsSplitScreenMenuOpen()
 	return g_GESplitScreenMenu.GetNativePanel() && g_GESplitScreenMenu->IsVisible();
 }
 
+bool GESS_IsMenuDropdownOpen()
+{
+	return GESS_IsSplitScreenMenuOpen() && g_GESplitScreenMenu->GetOpenDropdown() != NULL;
+}
+
+bool GESS_GetMenuFocusPoint( int &x, int &y )
+{
+	return GESS_IsSplitScreenMenuOpen() && g_GESplitScreenMenu->GetFocusPoint( x, y );
+}
+
 static void GESS_ToggleMenu( int page )
 {
 	if ( !g_GESplitScreenMenu.GetNativePanel() )
@@ -3348,6 +4332,9 @@ static void GESS_ToggleMenu( int page )
 	else
 		g_GESplitScreenMenu->OpenPage( page < 0 ? GESS_PAGE_MATCH : page );
 }
+
+// Opens the Split Screen menu's Profiles page once, when the main menu first shows
+static ConVar ges_ss_open_profiles_at_launch( "ges_ss_open_profiles_at_launch", "1", FCVAR_ARCHIVE, "Split screen: 1 opens the Split Screen menu's Match page when the game starts, once player 1 is settled (Press START and their profile accepted, or taken from Pad Hub)." );
 
 CON_COMMAND( ges_splitscreen, "Open the Split Screen menu on the Match page (Profiles is the other tab)" )
 {
@@ -3387,9 +4374,11 @@ public:
 		SetKeyBoardInputEnabled( false );
 		SetPaintBackgroundEnabled( false );
 		SetVisible( false );
-		m_hFont = INVALID_FONT;
+		m_hFont = m_hBigFont = INVALID_FONT;
 		m_iFontScreenTall = 0;
-		vgui::ivgui()->AddTickSignal( GetVPanel(), 100 );
+		m_bCentred = false;
+		m_bPicking = false;
+		vgui::ivgui()->AddTickSignal( GetVPanel(), 50 );
 	}
 
 	virtual void ApplySchemeSettings( vgui::IScheme *pScheme )
@@ -3412,6 +4401,10 @@ public:
 		vgui::HFont font = vgui::surface()->CreateFont();
 		if ( vgui::surface()->SetFontGlyphSet( font, "Verdana", Max( 14, sh / 28 ), 700, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS | vgui::ISurface::FONTFLAG_DROPSHADOW ) )
 			m_hFont = font;
+		// "Press START, Player One" in the middle of the screen
+		font = vgui::surface()->CreateFont();
+		if ( vgui::surface()->SetFontGlyphSet( font, "Verdana", Max( 20, sh / 12 ), 900, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS | vgui::ISurface::FONTFLAG_DROPSHADOW ) )
+			m_hBigFont = font;
 	}
 
 	virtual void OnTick()
@@ -3421,12 +4414,78 @@ public:
 		// Only on the main menu, not in a game or while a map loads
 		const bool bMainMenu = enginevgui->IsGameUIVisible() && !engine->IsDrawingLoadingImage() &&
 			( !engine->IsInGame() || engine->IsLevelMainMenuBackground() );
-		const bool bShow = bMainMenu && GESplitScreenClient()->IsWaitingForHostPad();
+		const bool bPicking = bMainMenu && GESS_IsHostPickingProfile();
+		// (the Press START prompt waits while Pad Hub says who's playing: it may settle
+		// player 1 itself)
+		const bool bShow = bMainMenu && ( ( GESplitScreenClient()->IsWaitingForHostPad() && !GESS_PadHubDeciding() ) || bPicking );
+		m_bPicking = bPicking;
+
+		// The game opens on the Profiles page (once per launch, a moment after the main
+		// menu first shows, so the menu's own startup has finished). With controllers
+		// connected, first "Press START, Player One": it opens once someone has.
+		static float s_flMainMenuSince = -1.0f;
+		static bool s_bOpenedAtLaunch = false;
+		if ( !s_bOpenedAtLaunch )
+		{
+			if ( !bMainMenu || engine->IsInGame() )
+			{
+				s_flMainMenuSince = -1.0f;
+				if ( engine->IsInGame() && !engine->IsLevelMainMenuBackground() )
+					s_bOpenedAtLaunch = true;	// started straight into a map: not then
+			}
+			else if ( s_flMainMenuSince < 0 )
+			{
+				s_flMainMenuSince = Plat_FloatTime();
+			}
+			else if ( Plat_FloatTime() - s_flMainMenuSince > 0.5f && !GESS_PadHubDeciding() && !GESplitScreenClient()->IsMenuInputLocked() )
+			{
+				// Player 1 is settled (START and their profile accepted, or Pad Hub's player in
+				// charge, or keyboard and mouse without controllers): the Match page
+				s_bOpenedAtLaunch = true;
+				static ConVarRef ges_ss_enable( "ges_ss_enable" );
+				if ( ges_ss_open_profiles_at_launch.GetBool() && ( !ges_ss_enable.IsValid() || ges_ss_enable.GetBool() ) )
+				{
+					g_bGESSAutoOpen = true;
+					GESS_ToggleMenu( GESS_PAGE_MATCH );
+					g_bGESSAutoOpen = false;
+				}
+			}
+		}
+
+		// Until player 1 has pressed START and accepted their profile, every other input
+		// is blocked: this panel is the app-modal surface, so vgui gives the mouse and
+		// keyboard to nothing (key bindings are blocked in ClientModeGENormal::KeyInput,
+		// the controllers in ge_splitscreen_client.cpp). Closing the window still quits.
+		const bool bLock = GESplitScreenClient()->IsMenuInputLocked();
+		const vgui::VPANEL modal = vgui::input()->GetAppModalSurface();
+		if ( bLock && !modal )
+		{
+			g_GESSInputLockPanel = GetVPanel();
+			vgui::input()->SetAppModalSurface( g_GESSInputLockPanel );
+		}
+		else if ( !bLock && g_GESSInputLockPanel )
+		{
+			if ( modal == g_GESSInputLockPanel )
+				vgui::input()->SetAppModalSurface( NULL );
+			g_GESSInputLockPanel = 0;
+		}
+
+		// Player 1 has pressed START: they choose and accept their profile in the Players
+		// list on its own (CGESSPlayerList), and no other window opens until they have.
+		// Then the Match page opens.
+		static bool s_bWasPicking = false;
+		if ( s_bWasPicking && !bLock && bMainMenu && s_bOpenedAtLaunch && !GESS_IsSplitScreenMenuOpen() && ges_ss_open_profiles_at_launch.GetBool() )
+		{
+			g_bGESSAutoOpen = true;
+			GESS_ToggleMenu( GESS_PAGE_MATCH );
+			g_bGESSAutoOpen = false;
+		}
+		s_bWasPicking = bPicking || ( s_bWasPicking && bLock );
 
 		if ( bShow != IsVisible() )
 		{
 			SetVisible( bShow );
-			if ( bShow && !vgui::input()->GetAppModalSurface() )
+			if ( bShow && GESS_CanMoveToFront() )
 				MoveToFront();
 		}
 
@@ -3434,9 +4493,38 @@ public:
 		{
 			int sw, sh;
 			vgui::surface()->GetScreenSize( sw, sh );
-			const int tall = m_hFont != INVALID_FONT ? vgui::surface()->GetFontTall( m_hFont ) : 20;
-			SetBounds( 0, sh - tall * 3, sw, tall * 2 );
+			// In the middle of the screen, unless the Split Screen menu is open (then
+			// along the bottom, under it)
+			m_bCentred = !GESS_IsSplitScreenMenuOpen() && !bPicking && m_hBigFont != INVALID_FONT;
+			if ( m_bCentred )
+			{
+				const int big = vgui::surface()->GetFontTall( m_hBigFont );
+				const int small = m_hFont != INVALID_FONT ? vgui::surface()->GetFontTall( m_hFont ) : 20;
+				const int tall = big + small + big / 2;
+				SetBounds( 0, ( sh - tall ) / 2, sw, tall );
+			}
+			else
+			{
+				const int tall = m_hFont != INVALID_FONT ? vgui::surface()->GetFontTall( m_hFont ) : 20;
+				SetBounds( 0, sh - tall * 3, sw, tall * 2 );
+			}
 		}
+	}
+
+	void DrawCentredText( vgui::HFont font, const char *text, int y, int alpha, Color col )
+	{
+		wchar_t wtext[128];
+		g_pVGuiLocalize->ConvertANSIToUnicode( text, wtext, sizeof( wtext ) );
+		int tw, th;
+		vgui::surface()->GetTextSize( font, wtext, tw, th );
+		const int x = ( GetWide() - tw ) / 2;
+		vgui::surface()->DrawSetTextFont( font );
+		vgui::surface()->DrawSetTextColor( Color( 0, 0, 0, alpha ) );
+		vgui::surface()->DrawSetTextPos( x + 3, y + 3 );
+		vgui::surface()->DrawPrintText( wtext, wcslen( wtext ) );
+		vgui::surface()->DrawSetTextColor( Color( col.r(), col.g(), col.b(), alpha ) );
+		vgui::surface()->DrawSetTextPos( x, y );
+		vgui::surface()->DrawPrintText( wtext, wcslen( wtext ) );
 	}
 
 	virtual void Paint()
@@ -3444,14 +4532,35 @@ public:
 		if ( m_hFont == INVALID_FONT )
 			return;
 
-		static const wchar_t *s_pszText = L"Press any button on a controller to be player 1";
+		// Gently pulse so it's noticed
+		const int pulse = 170 + (int)( 85.0f * sinf( (float) Plat_FloatTime() * 3.0f ) );
+		char buf[128];
+		if ( m_bCentred )
+		{
+			// A dark band across the screen behind it
+			vgui::surface()->DrawSetColor( Color( 0, 0, 0, 170 ) );
+			vgui::surface()->DrawFilledRect( 0, 0, GetWide(), GetTall() );
+			vgui::surface()->DrawSetColor( Color( 185, 168, 90, 255 ) );
+			vgui::surface()->DrawFilledRect( 0, 0, GetWide(), 2 );
+			vgui::surface()->DrawFilledRect( 0, GetTall() - 2, GetWide(), GetTall() );
+			const int big = vgui::surface()->GetFontTall( m_hBigFont );
+			DrawCentredText( m_hBigFont, GESS_AnyPadPrompt( "Press START", buf, sizeof( buf ) ), big / 6, pulse, Color( 255, 220, 90, 255 ) );
+			DrawCentredText( m_hFont, "Player One, take control of the menu", big + big / 4, 255, Color( 255, 255, 255, 255 ) );
+			return;
+		}
+
+		wchar_t s_pszText[128];
+		if ( m_bPicking )
+			GESS_SlotPadPrompt( "Player 1: pick your profile on the right, then press A", 0, buf, sizeof( buf ) );
+		else
+			GESS_AnyPadPrompt( "Press START on a controller to be player 1", buf, sizeof( buf ) );
+		g_pVGuiLocalize->ConvertANSIToUnicode( buf, s_pszText, sizeof( s_pszText ) );
 		int tw, th;
 		vgui::surface()->GetTextSize( m_hFont, s_pszText, tw, th );
 		int w, h;
 		GetSize( w, h );
 
-		// Gently pulse so it's noticed
-		const int alpha = 170 + (int)( 85.0f * sinf( (float) Plat_FloatTime() * 3.0f ) );
+		const int alpha = pulse;
 		vgui::surface()->DrawSetTextFont( m_hFont );
 		vgui::surface()->DrawSetTextColor( Color( 0, 0, 0, alpha ) );
 		vgui::surface()->DrawSetTextPos( ( w - tw ) / 2 + 2, ( h - th ) / 2 + 2 );
@@ -3463,7 +4572,10 @@ public:
 
 private:
 	vgui::HFont m_hFont;
+	vgui::HFont m_hBigFont;
 	int m_iFontScreenTall;
+	bool m_bCentred;
+	bool m_bPicking;	// Player 1 is picking their profile in the Players list (bottom text)
 };
 
 static GameUI<CGESSPadHint> g_GESSPadHint;
@@ -3498,7 +4610,7 @@ public:
 		if ( bShow != IsVisible() )
 		{
 			SetVisible( bShow );
-			if ( bShow && !vgui::input()->GetAppModalSurface() )
+			if ( bShow && GESS_CanMoveToFront() )
 				MoveToFront();
 		}
 

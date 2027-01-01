@@ -336,6 +336,23 @@ void C_GEPlayer::ItemPreFrame( void )
 	}
 }
 
+// The viewmodel's field of view before the zoom offset is taken off, for this
+// player alone: GE's fix for deep zooms (the gun's field of view would go to zero
+// or below and the gun would end up in the corner of the screen), which the local
+// player otherwise applies through the shared viewmodel_fov convar.
+float GE_GetViewModelBaseFOV( C_BasePlayer *pPlayer )
+{
+	C_GEPlayer *pGEPlayer = ToGEPlayer( pPlayer );
+	const float flBase = v_viewmodel_fov.GetFloat();
+	if ( !pGEPlayer )
+		return flBase;
+
+	const float flZoom = pGEPlayer->GetZoom();
+	if ( flBase + flZoom <= 0 )
+		return -flZoom + 5.0f;
+	return flBase;
+}
+
 void C_GEPlayer::ClientThink( void )
 {
 	// Split screen guests aren't the engine's local player, so the zoom below never
@@ -422,7 +439,15 @@ void C_GEPlayer::ClientThink( void )
 
 		C_BaseViewModel *vm = GetViewModel();
 
-		if ( vm )
+		if ( GESS_IsSplitActive() )
+		{
+			// Split screen: viewmodel_fov is shared by every view, so player 1's deep
+			// zoom (crossbow, sniper rifle) changed everyone's gun. Each view works
+			// out its own instead (GE_GetViewModelBaseFOV in GetSplitScreenView).
+			if ( v_viewmodel_fov.GetFloat() != 54.0f )
+				v_viewmodel_fov.SetValue( 54.0f );
+		}
+		else if ( vm )
 		{
 			if (54.0f + GetZoom() <= 0)
 				v_viewmodel_fov.SetValue(GetZoom() * -1 + 5);
@@ -461,7 +486,9 @@ void C_GEPlayer::UpdateCustomHead()
 	if ( !GECustomHead_GetModel( m_iCustomHeadChar, m_iCustomHeadSkin, m_szCustomHeadFile, model, sizeof( model ), skin ) )
 		return;
 
-	C_GECustomHead *pHead = C_GECustomHead::Create( this, model, skin );
+	// An imported HL2DM character is a whole model drawn on the body's bones
+	const bool bFullBody = GECustomHead_IsFullBody( m_iCustomHeadChar, m_iCustomHeadSkin, m_szCustomHeadFile );
+	C_GECustomHead *pHead = C_GECustomHead::Create( this, model, skin, bFullBody );
 	if ( pHead )
 	{
 		pHead->SetOwnerPlayer( this );

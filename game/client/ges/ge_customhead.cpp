@@ -40,6 +40,15 @@ bool GECustomHead_GetModel( int headChar, int headSkin, const char *headFile, ch
 	if ( !pChar || pChar->m_pSkins.Count() == 0 )
 		return false;
 	const GECharSkin *pSkin = pChar->m_pSkins[clamp( headSkin, 0, pChar->m_pSkins.Count() - 1 )];
+
+	// A character drawn over a GoldenEye body (imported HL2DM character)
+	if ( pSkin->szOverlayModel[0] )
+	{
+		Q_strncpy( pszModel, pSkin->szOverlayModel, len );
+		skin = pSkin->iOverlaySkin;
+		return filesystem->FileExists( pszModel, "GAME" );
+	}
+
 	if ( !pSkin->szModel[0] )
 		return false;
 
@@ -48,12 +57,23 @@ bool GECustomHead_GetModel( int headChar, int headSkin, const char *headFile, ch
 	return true;
 }
 
+bool GECustomHead_IsFullBody( int headChar, int headSkin, const char *headFile )
+{
+	if ( headFile && headFile[0] )
+		return false;
+	const CGECharData *pChar = headChar >= 0 ? GECharacters()->Get( headChar ) : NULL;
+	if ( !pChar || pChar->m_pSkins.Count() == 0 )
+		return false;
+	return pChar->m_pSkins[clamp( headSkin, 0, pChar->m_pSkins.Count() - 1 )]->szOverlayModel[0] != '\0';
+}
+
 //-----------------------------------------------------------------------------
 
 C_GECustomHead::C_GECustomHead()
 {
 	m_szModel[0] = '\0';
 	m_bLastShouldDraw = true;
+	m_bFullBody = false;
 	m_pMapHdr = m_pMapSrcHdr = NULL;
 	m_iHeadBone = m_iSrcHeadBone = -1;
 }
@@ -62,7 +82,7 @@ C_GECustomHead::~C_GECustomHead()
 {
 }
 
-C_GECustomHead *C_GECustomHead::Create( C_BaseAnimating *pSource, const char *pszModel, int skin )
+C_GECustomHead *C_GECustomHead::Create( C_BaseAnimating *pSource, const char *pszModel, int skin, bool bFullBody )
 {
 	if ( !pSource || !pszModel || !pszModel[0] )
 		return NULL;
@@ -112,7 +132,11 @@ C_GECustomHead *C_GECustomHead::Create( C_BaseAnimating *pSource, const char *ps
 	pHead->SetLocalOrigin( vec3_origin );
 	pHead->SetLocalAngles( vec3_angle );
 
-	pSource->GESetHideHead( true );
+	pHead->m_bFullBody = bFullBody;
+	if ( bFullBody )
+		pSource->GESetHideBody( true );
+	else
+		pSource->GESetHideHead( true );
 	pHead->SetNextClientThink( CLIENT_THINK_ALWAYS );
 	return pHead;
 }
@@ -121,7 +145,12 @@ void C_GECustomHead::Destroy()
 {
 	C_BaseAnimating *pSource = m_hSource.Get();
 	if ( pSource )
-		pSource->GESetHideHead( false );
+	{
+		if ( m_bFullBody )
+			pSource->GESetHideBody( false );
+		else
+			pSource->GESetHideHead( false );
+	}
 	m_hSource = NULL;
 	SetParent( NULL );
 	Release();
@@ -160,10 +189,10 @@ void C_GECustomHead::ClientThink()
 
 void C_GECustomHead::CopyToRagdoll( C_BaseAnimating *pRagdoll )
 {
-	if ( !pRagdoll || pRagdoll == m_hLastRagdoll.Get() || pRagdoll->GEIsHidingHead() )
+	if ( !pRagdoll || pRagdoll == m_hLastRagdoll.Get() || pRagdoll->GEIsHidingHead() || pRagdoll->GEIsHidingBody() )
 		return;
 	m_hLastRagdoll = pRagdoll;
-	C_GECustomHead::Create( pRagdoll, m_szModel, m_nSkin );
+	C_GECustomHead::Create( pRagdoll, m_szModel, m_nSkin, m_bFullBody );
 }
 
 static C_GECustomHead *GECustomHead_ForPlayer( C_BaseAnimating *pPlayer )
@@ -255,6 +284,37 @@ void C_GECustomHead::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quatern
 	}
 
 	UpdateBoneMap( hdr, pSrcHdr );
+
+	if ( m_bFullBody )
+	{
+		// Every bone the body has (by name) goes where the body's is; the rest
+		// (fingers, gear the body doesn't have) keep their own pose under their parent
+		pSource->SetupBones( NULL, -1, BONE_USED_BY_ANYTHING, gpGlobals->curtime );
+		const int numBones = hdr->numbones();
+		for ( int i = 0; i < numBones; i++ )
+		{
+			if ( !( hdr->boneFlags( i ) & boneMask ) )
+				continue;
+
+			matrix3x4_t &out = GetBoneForWrite( i );
+			if ( m_SrcBone[i] >= 0 )
+			{
+				MatrixCopy( pSource->GEGetUnhiddenBone( m_SrcBone[i] ), out );
+			}
+			else
+			{
+				matrix3x4_t local;
+				QuaternionMatrix( q[i], pos[i], local );
+				const int parent = hdr->boneParent( i );
+				if ( parent >= 0 )
+					ConcatTransforms( GetBone( parent ), local, out );
+				else
+					ConcatTransforms( pSource->EntityToWorldTransform(), local, out );
+			}
+		}
+		return;
+	}
+
 	if ( m_iHeadBone < 0 || m_iSrcHeadBone < 0 )
 	{
 		BaseClass::BuildTransformations( hdr, pos, q, cameraTransform, boneMask, boneComputed );

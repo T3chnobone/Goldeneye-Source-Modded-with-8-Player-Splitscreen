@@ -87,6 +87,8 @@ ConVar ge_ss_jumpheight		( "ge_ss_jumpheight", "1", FCVAR_REPLICATED|FCVAR_NOTIF
 ConVar ge_ss_aimassist		( "ge_ss_aimassist", "0", FCVAR_REPLICATED, "Split screen: aim assist for the players on controllers (never keyboard and mouse): 0 off, 1 classic GoldenEye (shots home in on an enemy near the crosshair), 2 sticky aim, 3 slowdown near a target." );
 ConVar ge_cheat_bighead		( "ge_cheat_bighead", "0", FCVAR_REPLICATED, "Cheat: every character's head is drawn twice as big, and the head hitbox grows with it (set by the Split Screen menu's Cheats page)." );
 ConVar ge_cheat_paintball		( "ge_cheat_paintball", "0", FCVAR_REPLICATED, "Cheat: bullet impacts on walls and props leave mixed-colour paint splats (set by the Split Screen menu's Cheats page)." );
+ConVar ge_cheat_laptopgun		( "ge_cheat_laptopgun", "0", FCVAR_REPLICATED, "Cheat: everyone spawns with a Laptop Gun as well as their normal weapons; its secondary fire throws it as a sentry gun (set by the Split Screen menu's Cheats page)." );
+ConVar ge_cheat_lifedisplay	( "ge_cheat_lifedisplay", "0", FCVAR_REPLICATED, "Cheat: each split screen player always sees a small copy of the START menu's health and armour dials in the bottom left corner (set by the Split Screen menu's Cheats page)." );
 ConVar ge_startarmed		( "ge_startarmed", "1", FCVAR_REPLICATED|FCVAR_NOTIFY, "Configures the armed level of spawned players [0, 1, 2]" );
 ConVar ge_paintball			( "ge_paintball",  "0", FCVAR_REPLICATED|FCVAR_NOTIFY, "The famous paintball mode." );
 
@@ -237,15 +239,18 @@ void GEInfAmmo_Callback(IConVar *var, const char *pOldString, float flOldValue)
 	if (!newstate)
 		return;
 
-	const char* ammotypes[13] = { AMMO_9MM, AMMO_RIFLE, AMMO_BUCKSHOT, AMMO_MAGNUM, AMMO_GOLDENGUN, AMMO_MOONRAKER, AMMO_ROCKET, AMMO_SHELL, AMMO_TIMEDMINE, AMMO_REMOTEMINE, AMMO_TKNIFE, AMMO_GRENADE, AMMO_PROXIMITYMINE };
+	const char* ammotypes[] = { AMMO_9MM, AMMO_RIFLE, AMMO_BUCKSHOT, AMMO_MAGNUM, AMMO_GOLDENGUN, AMMO_MOONRAKER, AMMO_ROCKET, AMMO_SHELL, AMMO_TIMEDMINE, AMMO_REMOTEMINE, AMMO_TKNIFE, AMMO_GRENADE, AMMO_PROXIMITYMINE,
+							AMMO_HL2_PISTOL, AMMO_HL2_357, AMMO_HL2_SMG1, AMMO_HL2_SMG1_GRENADE, AMMO_HL2_BUCKSHOT, AMMO_HL2_AR2, AMMO_HL2_BOLT, AMMO_HL2_RPG, AMMO_HL2_GRENADE, AMMO_HL2_SLAM };
 	// Somewhat dinky way of still allowing ammo pickups for mines/knives/grenades during inf ammo.  Just give the player one less than the max!
-	int ammoamounts[13] = { AMMO_9MM_MAX, AMMO_RIFLE_MAX, AMMO_BUCKSHOT_MAX, AMMO_MAGNUM_MAX, AMMO_GOLDENGUN_MAX, AMMO_MOONRAKER_MAX, AMMO_ROCKET_MAX,
-							AMMO_SHELL_MAX, AMMO_TIMEDMINE_MAX - 1, AMMO_REMOTEMINE_MAX - 1, AMMO_TKNIFE_MAX - 1, AMMO_GRENADE_MAX - 1, AMMO_PROXIMITYMINE_MAX - 1};
+	int ammoamounts[ARRAYSIZE( ammotypes )] = { AMMO_9MM_MAX, AMMO_RIFLE_MAX, AMMO_BUCKSHOT_MAX, AMMO_MAGNUM_MAX, AMMO_GOLDENGUN_MAX, AMMO_MOONRAKER_MAX, AMMO_ROCKET_MAX,
+							AMMO_SHELL_MAX, AMMO_TIMEDMINE_MAX - 1, AMMO_REMOTEMINE_MAX - 1, AMMO_TKNIFE_MAX - 1, AMMO_GRENADE_MAX - 1, AMMO_PROXIMITYMINE_MAX - 1,
+							AMMO_HL2_PISTOL_MAX, AMMO_HL2_357_MAX, AMMO_HL2_SMG1_MAX, AMMO_HL2_SMG1_GRENADE_MAX, AMMO_HL2_BUCKSHOT_MAX, AMMO_HL2_AR2_MAX, AMMO_HL2_BOLT_MAX, AMMO_HL2_RPG_MAX,
+							AMMO_HL2_GRENADE_MAX - 1, AMMO_HL2_SLAM_MAX - 1 };
 
 	FOR_EACH_PLAYER(pPlayer)
 		pPlayer->RemoveAllAmmo(); // First strip their ammo so if someone spazzes out on the console command they don't end up with max ammo for throwables.
 
-		for (int i = 0; i < 13; i++)
+		for (int i = 0; i < ARRAYSIZE( ammotypes ); i++)
 		{
 			pPlayer->GiveAmmo(ammoamounts[i], GetAmmoDef()->Index(ammotypes[i]), true);
 		}
@@ -741,7 +746,9 @@ bool CGEMPRules::WeaponShouldRespawn( const char *classname )
 {
 	if ( Q_stristr( classname, "mine" ) || 
 		 !Q_stricmp( classname, "weapon_grenade" ) || 
-		 !Q_stricmp( classname, "weapon_knife_throwing" ) )
+		 !Q_stricmp( classname, "weapon_knife_throwing" ) ||
+		 !Q_stricmp( classname, "weapon_hl2_grenade" ) ||
+		 !Q_stricmp( classname, "weapon_hl2_slam" ) )
 		return false;
 
 	return m_bEnableWeaponSpawns;

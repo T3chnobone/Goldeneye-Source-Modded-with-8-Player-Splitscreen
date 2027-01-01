@@ -1,0 +1,108 @@
+// Split screen's Laptop Gun cheat (ge_cheat_laptopgun): a fully automatic SMG that can be thrown
+// as a sentry gun (secondary fire / RB). Behaviour after Perfect Dark's laptop gun, with its own
+// original models (rigged to the ZMG's skeletons and animations) and the ZMG's icon and sounds.
+// Plain text: the game reads a .txt weapon script before an encrypted .ctx one.
+WeaponData
+{
+	"printname"			"Laptop Gun"
+	"viewmodel"			"models/weapons/laptopgun/v_laptopgun.mdl"
+	"playermodel"			"models/weapons/laptopgun/w_laptopgun.mdl"
+	"bucket"			"2"
+	"bucket_position"		"7"
+	"clip_size"			"50"
+	"default_clip"			"50"
+
+	// Weight is used to determine BEST weapon to switch to!
+	"weight"			"6"
+
+	"ITEM_FLAG_SELECTONEMPTY"	"1"
+	"ITEM_FLAG_DOHITLOCATIONDMG"	"1"
+
+	"BuiltRightHanded"		"1"
+	"AllowFlipping"			"1"
+
+	"primary_ammo"			"9mm"
+
+	// 1.15 x the ZMG's damage, 1000 rounds a minute
+	"Damage"		"32"
+	"Damage_Cap"		"92"
+	"rof"			"0.06" //Rate of Fire
+	"c_rof"			"0.06"
+
+	"zoom_offset"	"0"
+
+	"acc_rof"		"0.300" // Rate of Fire needed to maintain minimum spread
+	"acc_shot_cap"		"15" // Number of shot intervals that must be hit to have max spread.
+	"aim_bonus"		"0.3"  // Reduction of the cone of fire when aimed, in degrees.
+	"jump_penalty"		"1.0" // Amount of degrees added to minimum spread when the player jumps.
+	"gauss"			"1"
+	"gauss_penalty"		"0"
+
+	HitBoxData
+	{
+		"Head"		"1.0"
+		"Chest"		"0.625"
+		"Stomach"	"0.625"
+		"LeftArm"	"0.5"
+		"RightArm"	"0.5"
+		"LeftLeg"	"0.25"
+		"RightLeg"	"0.25"
+	}
+ 	// Spread angles for the cone of fire (a little tighter than the ZMG's)
+ 	MinSpreadAngles
+ 	{
+ 		"x"	"0.55"
+ 		"y"	"0.35"
+ 		"z"	"0.0"
+ 	}
+ 	MaxSpreadAngles
+ 	{
+ 		"x"	"2.2"
+ 		"y"	"2.0"
+ 		"z"	"0.0"
+ 	}
+
+	SoundData
+	{
+		"reload"		"Weapon.SMG_Reload"
+		"reload_npc"		"Weapon.SMG_Reload"
+		"empty"			"Weapon.Empty"
+		"single_shot"		"Weapon_zmg.Single"
+		"single_shot_npc"	"Weapon_zmg.NPC_Single"
+	}
+	TextureData
+	{
+		"weapon"
+		{
+			"file"		"sprites/hud/weaponicons/zmg"
+			"x"		"0"
+			"y"		"0"
+			"width"		"256"
+			"height"	"64"
+		}
+		"weapon_s"
+		{
+			"file"		"sprites/hud/weaponicons/zmg"
+			"x"		"0"
+			"y"		"0"
+			"width"		"256"
+			"height"	"64"
+		}
+		"crosshair"
+		{
+			"file"		"sprites/crosshairs"
+			"x"		"0"
+			"y"		"0"
+			"width"		"64"
+			"height"	"64"
+		}
+		"ammo"
+		{
+			"file"		"sprites/hud/ammoicons/ammo_9mm"
+			"x"		"0"
+			"y"		"0"
+			"width"		"32"
+			"height"	"64"
+		}
+	}
+}

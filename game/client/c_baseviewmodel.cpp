@@ -136,6 +136,14 @@ static bool GESS_FormatViewModelAttachmentForOwner( C_BaseEntity *pOwner, Vector
 	vOrigin = viewOrigin + right * vTransformed.x + up * vTransformed.y + forward * vTransformed.z;
 	return true;
 }
+
+// For effects on a first person gun: its own player's camera, else the main view
+void GESS_FormatViewModelAttachment( C_BaseEntity *pViewModel, Vector &vOrigin, bool bInverse )
+{
+	C_BaseViewModel *pVM = dynamic_cast<C_BaseViewModel*>( pViewModel );
+	if ( !pVM || !GESS_FormatViewModelAttachmentForOwner( pVM->GetOwner(), vOrigin, bInverse ) )
+		::FormatViewModelAttachment( vOrigin, bInverse );
+}
 #endif
 
 void C_BaseViewModel::FormatViewModelAttachment( int nAttachment, matrix3x4_t &attachmentToWorld )

@@ -290,6 +290,11 @@ void SharedVehicleViewSmoothing(CBasePlayer *pPlayer,
 
 				pData->pVehicle->GetAttachmentLocal( eyeAttachmentIndex, localEyeOrigin, localEyeAngles );
 #ifdef CLIENT_DLL
+#ifdef GE_DLL
+				// Only the view of the player playing here: a split screen guest's
+				// vehicle is worked out too, and it turned player 1's view
+				if ( pPlayer && pPlayer->IsLocalPlayer() )
+#endif
 				engine->SetViewAngles( localEyeAngles );
 #endif
 			}

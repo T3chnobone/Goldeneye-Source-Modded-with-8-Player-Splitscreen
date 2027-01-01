@@ -218,6 +218,19 @@ void CGEPlayer::GiveAllItems( void )
 	CBasePlayer::GiveAmmo(AMMO_TIMEDMINE_MAX, AMMO_TIMEDMINE);
 	CBasePlayer::GiveAmmo(AMMO_GRENADE_MAX, AMMO_GRENADE);
 	CBasePlayer::GiveAmmo(AMMO_TKNIFE_MAX, AMMO_TKNIFE);
+
+	// Half-Life 2's weapons too, when they were imported
+	for ( int id = WEAPON_HL2_CROWBAR; id <= WEAPON_HL2_SLAM; id++ )
+	{
+		if ( !GE_HL2WeaponAvailable( id ) )
+			continue;
+		GiveNamedItem( WeaponIDToAlias( id ) );
+		const int ammo = GetAmmoDef()->Index( GetAmmoForWeapon( id ) );
+		if ( ammo > 0 )
+			CBasePlayer::GiveAmmo( GetAmmoDef()->MaxCarry( ammo ), ammo );
+		if ( id == WEAPON_HL2_SMG1 )
+			CBasePlayer::GiveAmmo( AMMO_HL2_SMG1_GRENADE_MAX, AMMO_HL2_SMG1_GRENADE );
+	}
 }
 
 int CGEPlayer::GiveAmmo( int nCount, int nAmmoIndex, bool bSuppressSound )
@@ -258,6 +271,23 @@ int CGEPlayer::GiveAmmo( int nCount, int nAmmoIndex, bool bSuppressSound )
 		{
 			weaponname = "weapon_knife_throwing";
 		}
+		else if ( !Q_strcmp(name,AMMO_HL2_GRENADE) )
+		{
+			weaponname = "weapon_hl2_grenade";
+		}
+		else if ( !Q_strcmp(name,AMMO_HL2_SLAM) )
+		{
+			weaponname = "weapon_hl2_slam";
+		}
+		else if ( !Q_strcmp(name,AMMO_HL2_SMG1) )
+		{
+			// SMG ammo crates hold a grenade for its launcher too
+			CBasePlayer::GiveAmmo( AMMO_HL2_SMG1_GRENADE_CRATE, GetAmmoDef()->Index(AMMO_HL2_SMG1_GRENADE), true );
+		}
+
+		// Half-Life 2's without its content: nothing to give
+		if ( weaponname && GE_IsHL2Weapon( AliasToWeaponID( weaponname ) ) && !GE_HL2WeaponAvailable( AliasToWeaponID( weaponname ) ) )
+			weaponname = NULL;
 		
 		if (weaponname)
 		{
@@ -473,7 +503,9 @@ int CGEPlayer::OnTakeDamage( const CTakeDamageInfo &inputinfo )
 		return 0;
 
 	// Make sure that our attacker has us loaded and we have our attacker loaded.
-	if (inputinfo.GetDamageType() & DMG_BULLET && !CheckInPVS(pGEAttacker) && !pGEAttacker->CheckInPVS(this))
+	// (Not for a Laptop Gun cheat sentry's bullets: the sentry shoots, not its owner, who may be anywhere.)
+	const bool bFromSentry = inputinfo.GetInflictor() && FClassnameIs( inputinfo.GetInflictor(), "npc_laptopsentry" );
+	if (inputinfo.GetDamageType() & DMG_BULLET && !bFromSentry && !CheckInPVS(pGEAttacker) && !pGEAttacker->CheckInPVS(this))
 		return 0;
 
 	// Scale the damage before doing invuln related stuff.
@@ -533,7 +565,9 @@ int CGEPlayer::OnTakeDamage( const CTakeDamageInfo &inputinfo )
 	else if (inputinfo.GetDamageType() & DMG_BLAST)
 		weapid = WEAPON_EXPLOSION;
 
-	int adjdmg = CalcInvul(info.GetDamage(), pGEAttacker, weapid);
+	// The Half-Life 2 SMG's grenade has the grenade launcher's damage cap, not its bullets'
+	const bool bSMGGrenade = weapid == WEAPON_HL2_SMG1 && ( inputinfo.GetDamageType() & DMG_BLAST );
+	int adjdmg = CalcInvul(info.GetDamage(), pGEAttacker, bSMGGrenade ? WEAPON_GRENADE_LAUNCHER : weapid);
 
 	// Now set the damage in our custom damage info and give it to the base function to deal with.
 	info.SetDamage(adjdmg);
@@ -1367,6 +1401,17 @@ void CGEPlayer::SetCustomHead( const GECustomChar_t *pCustom )
 			// Only when it isn't just the body's own head
 			headChar = GECharacters()->GetIndex( pCustom->head );
 			headSkin = pCustom->headSkin;
+		}
+	}
+	else
+	{
+		// An imported character (HL2DM) plays a GoldenEye body; its own model is
+		// networked like a custom head and drawn over the whole body by clients
+		const CGECharData *pChar = GECharacters()->Get( m_iCharIndex );
+		if ( pChar && pChar->m_pSkins.IsValidIndex( m_iSkinIndex ) && pChar->m_pSkins[m_iSkinIndex]->szOverlayModel[0] )
+		{
+			headChar = m_iCharIndex;
+			headSkin = m_iSkinIndex;
 		}
 	}
 

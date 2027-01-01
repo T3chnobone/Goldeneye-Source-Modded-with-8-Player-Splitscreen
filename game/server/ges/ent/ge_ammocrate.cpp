@@ -102,9 +102,9 @@ CBaseEntity *CGEAmmoCrate::Respawn( void )
 			m_iAmmoAmount = pAmmo->nCrateAmt;
 
 			// Set our skin as appropriate
-			if (Q_stristr(pAmmo->pName, "mine"))
+			if (Q_stristr(pAmmo->pName, "mine") || !Q_stricmp(pAmmo->pName, AMMO_HL2_SLAM))
 				m_nSkin = AMMOCRATE_SKIN_MINES;
-			else if (!Q_stricmp(pAmmo->pName, AMMO_GRENADE))
+			else if (!Q_stricmp(pAmmo->pName, AMMO_GRENADE) || !Q_stricmp(pAmmo->pName, AMMO_HL2_GRENADE))
 				m_nSkin = AMMOCRATE_SKIN_GRENADES;
 			else
 				m_nSkin = AMMOCRATE_SKIN_DEFAULT;

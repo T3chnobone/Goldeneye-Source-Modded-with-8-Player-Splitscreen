@@ -19,4 +19,8 @@
 // Opened when the player clicks "Update available"
 #define GES_SS_RELEASES_URL		"https://github.com/T3chnobone/ges-code-8PlayerSplitscreen/releases/latest"
 
+// Top edge of the version label in the bottom right corner of the main menu,
+// so other panels in that corner can sit above it
+int GESS_VersionLabelTop();
+
 #endif // GE_SPLITSCREEN_VERSION_H

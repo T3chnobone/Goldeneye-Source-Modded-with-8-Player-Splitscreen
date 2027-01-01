@@ -44,6 +44,7 @@ IMPLEMENT_CLIENTCLASS_DT(C_GEMPPlayer, DT_GEMP_Player, CGEMPPlayer)
 	RecvPropQAngles( RECVINFO( m_angSplitReset ) ),
 	RecvPropInt( RECVINFO( m_iSplitClip ) ),
 	RecvPropInt( RECVINFO( m_iSplitAmmo ) ),
+	RecvPropFloat( RECVINFO( m_flSplitViewZ ) ),
 	RecvPropInt( RECVINFO( m_iMatchKills ) ),
 	RecvPropInt( RECVINFO( m_iNetMatchDeaths ) ),
 	RecvPropInt( RECVINFO( m_iMatchSuicides ) ),
@@ -62,6 +63,7 @@ END_PREDICTION_DATA()
 void SpawnBlood (Vector vecSpot, const Vector &vecDir, int bloodColor, float flDamage);
 
 C_GEMPPlayer::C_GEMPPlayer()
+	: m_iv_flSplitViewZ( "C_GEMPPlayer::m_iv_flSplitViewZ" )	// Ragdolls copy vars by name
 {
 	m_flStartJumpZ = 0;
 	m_flNextJumpTime = 1.0f;
@@ -79,9 +81,13 @@ C_GEMPPlayer::C_GEMPPlayer()
 	m_angSplitReset.Init();
 	m_iSplitClip = 0;
 	m_iSplitAmmo = 0;
+	m_flSplitViewZ = 0;
 	m_iMatchKills = 0;
 	m_iNetMatchDeaths = 0;
 	m_iMatchSuicides = 0;
+
+	// Interpolated with the position, so a split screen guest's crouch eases like player 1's
+	AddVar( &m_flSplitViewZ, &m_iv_flSplitViewZ, LATCH_SIMULATION_VAR );
 }
 
 void C_GEMPPlayer::TraceAttack( const CTakeDamageInfo &info, const Vector &vecDir, trace_t *ptr )

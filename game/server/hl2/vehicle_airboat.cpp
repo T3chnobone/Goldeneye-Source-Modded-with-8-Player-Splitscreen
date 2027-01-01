@@ -1079,9 +1079,18 @@ void CPropAirboat::ComputeAimPoint( Vector *pVecAimPoint )
 //-----------------------------------------------------------------------------
 // Purpose: Manages animation and sound state.
 //-----------------------------------------------------------------------------
+#ifdef GE_DLL
+static ConVar ges_debug_airboat_sv( "ges_debug_airboat_sv", "0", 0, "Prints the airboats' position and angles every think (server) to find jitter." );
+#endif
+
 void CPropAirboat::Think(void)
 {
 	BaseClass::Think();
+#ifdef GE_DLL
+	if ( ges_debug_airboat_sv.GetBool() )
+		Msg( "SVAB %d t%.3f pos %.2f %.2f %.2f ang %.2f %.2f %.2f vel %.1f drv %d\n", entindex(), gpGlobals->curtime, GetAbsOrigin().x, GetAbsOrigin().y, GetAbsOrigin().z,
+			GetAbsAngles().x, GetAbsAngles().y, GetAbsAngles().z, GetAbsVelocity().Length(), GetDriver() ? GetDriver()->entindex() : 0 );
+#endif
 
 	// set handbrake after physics sim settles down
 //	if ( gpGlobals->curtime < m_flHandbrakeTime )

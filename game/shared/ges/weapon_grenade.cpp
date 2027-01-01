@@ -382,10 +382,13 @@ void CGEWeaponGrenade::ThrowGrenade( float throwforce )
 			pOwner = pNPC->GetBotPlayer();
 	}
 
-	CGEGrenade *pGrenade = (CGEGrenade *)CBaseEntity::Create( "npc_grenade", vecSrc, vec3_angle, NULL );
+	CGEGrenade *pGrenade = (CGEGrenade *)CBaseEntity::CreateNoSpawn( "npc_grenade", vecSrc, vec3_angle, NULL );
 
 	if ( pGrenade )
 	{
+		pGrenade->SetWeaponID( GetWeaponID() );
+		DispatchSpawn( pGrenade );
+
 		pGrenade->SetThrower( pOwner );
 		pGrenade->SetOwnerEntity( pOwner );
 		pGrenade->SetVelocity( vecThrow, AngularImpulse(600,random->RandomInt(-1000,1000),0) );
@@ -426,10 +429,13 @@ void CGEWeaponGrenade::ExplodeInHand( void )
 #ifndef CLIENT_DLL
 	Vector	vecEye = pPlayer->EyePosition();
 
-	CGEGrenade *pGrenade = (CGEGrenade *)CBaseEntity::Create( "npc_grenade", vecEye, vec3_angle, NULL );
+	CGEGrenade *pGrenade = (CGEGrenade *)CBaseEntity::CreateNoSpawn( "npc_grenade", vecEye, vec3_angle, NULL );
 
 	if ( pGrenade )
 	{
+		pGrenade->SetWeaponID( GetWeaponID() );
+		DispatchSpawn( pGrenade );
+
 		pGrenade->SetThrower( GetOwner() );
 		pGrenade->SetOwnerEntity( GetOwner() );
 		pGrenade->SetSourceWeapon(this);
@@ -463,3 +469,55 @@ void CGEWeaponGrenade::WeaponIdle( void )
 			SendWeaponAnim( ACT_VM_IDLE );
 	}
 }
+
+//------------------------------------------------------------------------------------------
+//
+// Half-Life 2's frag grenade (see ge_hl2weapons.h): GoldenEye's grenade with HL2's models
+//
+#if defined( CLIENT_DLL )
+	#define CWeaponHL2Grenade	C_WeaponHL2Grenade
+#endif
+
+class CWeaponHL2Grenade : public CGEWeaponGrenade
+{
+public:
+	DECLARE_CLASS( CWeaponHL2Grenade, CGEWeaponGrenade );
+	DECLARE_NETWORKCLASS();
+	DECLARE_PREDICTABLE();
+
+	CWeaponHL2Grenade( void ) { }
+
+	virtual GEWeaponID GetWeaponID( void ) const { return WEAPON_HL2_GRENADE; }
+
+	virtual void Precache( void )
+	{
+		if ( !HL2CanPrecache() )
+			return;
+		PrecacheModel( "models/weapons/w_grenade.mdl" );
+		BaseClass::Precache();
+	}
+
+	// Its hands have their own names for pulling the pin and throwing
+	virtual bool SendWeaponAnim( int iActivity )
+	{
+		if ( iActivity == ACT_VM_GRENADE_PULLPIN )
+			iActivity = ACT_VM_PULLBACK_HIGH;
+		else if ( iActivity == ACT_VM_GRENADE_THROW1 )
+			iActivity = ACT_VM_THROW;
+		return BaseClass::SendWeaponAnim( iActivity );
+	}
+
+private:
+	CWeaponHL2Grenade( const CWeaponHL2Grenade & );
+};
+
+IMPLEMENT_NETWORKCLASS_ALIASED( WeaponHL2Grenade, DT_WeaponHL2Grenade )
+
+BEGIN_NETWORK_TABLE( CWeaponHL2Grenade, DT_WeaponHL2Grenade )
+END_NETWORK_TABLE()
+
+BEGIN_PREDICTION_DATA( CWeaponHL2Grenade )
+END_PREDICTION_DATA()
+
+LINK_ENTITY_TO_CLASS( weapon_hl2_grenade, CWeaponHL2Grenade );
+PRECACHE_WEAPON_REGISTER( weapon_hl2_grenade );
